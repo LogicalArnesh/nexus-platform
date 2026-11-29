@@ -1,0 +1,50 @@
+{
+  "name": "nexus-platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "NEXUS — AI-powered organizational operating system. Multi-tenant SaaS for Events, Smart Passes, AI Agents, Automation, Digital IDs & Certificates.",
+  "author": "LogicalArnesh",
+  "license": "MIT",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "db:generate": "echo 'Run supabase gen types after connecting'",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "next": "^15.1.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "clsx": "^2.1.1",
+    "tailwind-merge": "^2.6.0",
+    "lucide-react": "^0.468.0",
+    "framer-motion": "^11.15.0",
+    "zod": "^3.24.1",
+    "date-fns": "^4.1.0",
+    "@supabase/supabase-js": "^2.47.10",
+    "@supabase/ssr": "^0.5.2",
+    "qrcode": "^1.5.4",
+    "recharts": "^2.15.0",
+    "class-variance-authority": "^0.7.1",
+    "react-hook-form": "^7.54.2",
+    "@hookform/resolvers": "^3.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/react": "^19.0.2",
+    "@types/react-dom": "^19.0.2",
+    "@types/qrcode": "^1.5.5",
+    "typescript": "^5.7.2",
+    "tailwindcss": "^3.4.17",
+    "postcss": "^8.4.49",
+    "autoprefixer": "^10.4.20",
+    "eslint": "^9.17.0",
+    "eslint-config-next": "^15.1.0",
+    "@tailwindcss/typography": "^0.5.15"
+  },
+  "engines": {
+    "node": ">=18.18.0"
+  }
+}
