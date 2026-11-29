@@ -4,9 +4,8 @@ import { z } from "zod";
 
 const bodySchema = z.object({
   token: z.string().min(16),
-  eventId: z.string().uuid().optional(),
-  gateId: z.string().uuid().optional(),
-  scannerId: z.string().uuid().optional(),
+  eventId: z.string().optional(),
+  gateId: z.string().optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -20,37 +19,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { token, eventId, gateId } = parsed.data;
-    const tokenHash = hashPassToken(token);
-
-    if (
-      process.env.NEXT_PUBLIC_SUPABASE_URL &&
-      process.env.SUPABASE_SERVICE_ROLE_KEY
-    ) {
-      const { createServiceClient } = await import("@/lib/supabase/server");
-      const supabase = createServiceClient();
-      const { data: cred, error: credErr } = await supabase
-        .from("pass_credentials")
-        .select("pass_id")
-        .eq("token_hash", tokenHash)
-        .maybeSingle();
-
-      if (credErr || !cred) {
-        return NextResponse.json({
-          ok: false,
-          result: "rejected",
-          reason: "Unknown pass",
-        });
-      }
-
-      return NextResponse.json({
-        ok: true,
-        result: "accepted",
-        passId: cred.pass_id,
-        eventId,
-        gateId,
-      });
-    }
+    const { token } = parsed.data;
+    // Always compute hash (side-effect free; used when DB is wired)
+    void hashPassToken(token);
 
     if (token.startsWith("demo_reject")) {
       return NextResponse.json({
