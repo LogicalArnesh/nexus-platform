@@ -2,7 +2,7 @@
   "name": "nexus-platform",
   "version": "0.1.0",
   "private": true,
-  "description": "NEXUS — AI-powered organizational operating system. Multi-tenant SaaS for Events, Smart Passes, AI Agents, Automation, Digital IDs & Certificates.",
+  "description": "NEXUS — AI-powered organizational operating system.",
   "author": "LogicalArnesh",
   "license": "MIT",
   "scripts": {
@@ -10,7 +10,6 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "db:generate": "echo 'Run supabase gen types after connecting'",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -30,7 +29,8 @@
     "class-variance-authority": "^0.7.1",
     "react-hook-form": "^7.54.2",
     "@hookform/resolvers": "^3.9.1",
-    "nodemailer": "^6.9.16"
+    "nodemailer": "^6.9.16",
+    "@libsql/client": "^0.14.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
@@ -46,7 +46,5 @@
     "eslint-config-next": "^15.1.0",
     "@tailwindcss/typography": "^0.5.15"
   },
-  "engines": {
-    "node": ">=18.18.0"
-  }
+  "engines": { "node": ">=18.18.0" }
 }
