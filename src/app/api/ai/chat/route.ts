@@ -3,10 +3,8 @@ import { z } from "zod";
 import { getAgent, BUILTIN_AGENTS } from "@/lib/ai/agents";
 import { getUserFromSessionToken } from "@/lib/auth/service";
 import { consumeUsage } from "@/lib/usage";
+import { loadStoredKey } from "@/lib/ai/stored-keys";
 
-/**
- * Multi-provider AI: xAI/Grok, Groq, OpenRouter, OpenAI, Anthropic, Gemini, NVIDIA + BYOK
- */
 const bodySchema = z.object({
   messages: z.array(z.object({
     role: z.enum(["user", "assistant", "system"]),
@@ -19,6 +17,14 @@ const bodySchema = z.object({
 });
 
 type Msg = { role: string; content: string };
+
+const COMPAT: Record<string, { base: string; env: string[]; model: string }> = {
+  xai: { base: "https://api.x.ai/v1", env: ["XAI_API_KEY", "GROK_API_KEY"], model: "grok-3" },
+  groq: { base: "https://api.groq.com/openai/v1", env: ["GROQ_API_KEY"], model: "llama-3.3-70b-versatile" },
+  openrouter: { base: "https://openrouter.ai/api/v1", env: ["OPENROUTER_API_KEY"], model: "google/gemini-2.0-flash-001" },
+  openai: { base: "https://api.openai.com/v1", env: ["OPENAI_API_KEY"], model: "gpt-4o-mini" },
+  nvidia: { base: "https://integrate.api.nvidia.com/v1", env: ["NVIDIA_API_KEY"], model: "meta/llama-3.1-70b-instruct" },
+};
 
 async function openAICompat(baseUrl: string, apiKey: string, model: string, messages: Msg[], provider: string) {
   const res = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
@@ -33,7 +39,7 @@ async function openAICompat(baseUrl: string, apiKey: string, model: string, mess
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data?.error?.message || `${provider} error (${res.status})`);
-  return { content: data.choices?.[0]?.message?.content ?? "", provider, model, usage: data.usage };
+  return { content: data.choices?.[0]?.message?.content ?? "", provider, model, usage: data.usage as Record<string, number> | undefined };
 }
 
 async function callAnthropic(apiKey: string, model: string, system: string, messages: Msg[]) {
@@ -41,20 +47,25 @@ async function callAnthropic(apiKey: string, model: string, system: string, mess
     method: "POST",
     headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "Content-Type": "application/json" },
     body: JSON.stringify({
-      model, max_tokens: 2048, system,
+      model,
+      max_tokens: 2048,
+      system,
       messages: messages.filter((m) => m.role !== "system").map((m) => ({
-        role: m.role === "assistant" ? "assistant" : "user", content: m.content,
+        role: m.role === "assistant" ? "assistant" : "user",
+        content: m.content,
       })),
     }),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data?.error?.message || "Anthropic error");
-  const content = Array.isArray(data.content) ? data.content.map((c: { text?: string }) => c.text || "").join("") : "";
-  return { content, provider: "anthropic", model, usage: data.usage };
+  const content = Array.isArray(data.content)
+    ? data.content.map((c: { text?: string }) => c.text || "").join("")
+    : "";
+  return { content, provider: "anthropic", model, usage: data.usage as Record<string, number> | undefined };
 }
 
 async function callGemini(apiKey: string, model: string, system: string, messages: Msg[]) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const contents = messages.filter((m) => m.role !== "system").map((m) => ({
     role: m.role === "assistant" ? "model" : "user",
     parts: [{ text: m.content }],
@@ -66,37 +77,33 @@ async function callGemini(apiKey: string, model: string, system: string, message
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data?.error?.message || "Gemini error");
-  const content = data.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text || "").join("") || "";
-  return { content, provider: "gemini", model, usage: data.usageMetadata };
+  const content =
+    data.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text || "").join("") || "";
+  const usage = data.usageMetadata
+    ? {
+        prompt_tokens: Number(data.usageMetadata.promptTokenCount || 0),
+        completion_tokens: Number(data.usageMetadata.candidatesTokenCount || 0),
+        total_tokens: Number(data.usageMetadata.totalTokenCount || 0),
+      }
+    : undefined;
+  return { content, provider: "gemini", model, usage };
 }
 
-function resolveProvider(preferred?: string) {
-  const order = preferred && preferred !== "auto"
-    ? [preferred]
-    : ["xai", "groq", "openrouter", "openai", "anthropic", "gemini", "nvidia"];
-  for (const p of order) {
-    if (p === "xai" && (process.env.XAI_API_KEY || process.env.GROK_API_KEY)) return "xai";
-    if (p === "groq" && process.env.GROQ_API_KEY) return "groq";
-    if (p === "openrouter" && process.env.OPENROUTER_API_KEY) return "openrouter";
-    if (p === "openai" && process.env.OPENAI_API_KEY) return "openai";
-    if (p === "anthropic" && process.env.ANTHROPIC_API_KEY) return "anthropic";
-    if (p === "gemini" && (process.env.GOOGLE_GENERATIVE_AI_API_KEY || process.env.GEMINI_API_KEY)) return "gemini";
-    if (p === "nvidia" && process.env.NVIDIA_API_KEY) return "nvidia";
+function envKey(provider: string): string {
+  if (provider === "anthropic") return process.env.ANTHROPIC_API_KEY || "";
+  if (provider === "gemini") return process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY || "";
+  for (const name of COMPAT[provider]?.env || []) {
+    if (process.env[name]) return process.env[name] as string;
   }
-  return null;
+  return "";
 }
-
-const COMPAT: Record<string, { base: string; env: string[]; model: string }> = {
-  xai: { base: "https://api.x.ai/v1", env: ["XAI_API_KEY", "GROK_API_KEY"], model: "grok-beta" },
-  groq: { base: "https://api.groq.com/openai/v1", env: ["GROQ_API_KEY"], model: "llama-3.3-70b-versatile" },
-  openrouter: { base: "https://openrouter.ai/api/v1", env: ["OPENROUTER_API_KEY"], model: "openrouter/auto" },
-  openai: { base: "https://api.openai.com/v1", env: ["OPENAI_API_KEY"], model: "gpt-4o-mini" },
-  nvidia: { base: "https://integrate.api.nvidia.com/v1", env: ["NVIDIA_API_KEY"], model: "meta/llama-3.1-70b-instruct" },
-};
 
 function estimateTokens(messages: Msg[], reply: string, usage?: Record<string, number>) {
   if (usage) {
-    const t = Number(usage.total_tokens || 0) || (Number(usage.prompt_tokens || usage.input_tokens || 0) + Number(usage.completion_tokens || usage.output_tokens || 0));
+    const t =
+      Number(usage.total_tokens || 0) ||
+      Number(usage.prompt_tokens || usage.input_tokens || 0) +
+        Number(usage.completion_tokens || usage.output_tokens || 0);
     if (t > 0) return t;
   }
   const textLen = messages.reduce((s, m) => s + m.content.length, 0) + (reply?.length || 0);
@@ -109,29 +116,72 @@ export async function POST(req: NextRequest) {
     if (!parsed.success) return NextResponse.json({ error: "Invalid body" }, { status: 400 });
     const { messages, agentId, provider: preferred, apiKey: byok, model: modelOverride } = parsed.data;
     const agent = agentId ? getAgent(agentId) : BUILTIN_AGENTS[0];
-    const system = agent?.systemPrompt || "You are NEXUS AI, assistant for events, passes, and org operations.";
+    const system = agent?.systemPrompt || "You are NEXUS. Answer clearly and briefly.";
     const full: Msg[] = [{ role: "system", content: system }, ...messages];
     const user = await getUserFromSessionToken(req.cookies.get("nexus_session")?.value);
 
-    const run = async (provider: string, key: string) => {
-      if (provider === "anthropic") {
-        return callAnthropic(key, modelOverride || process.env.ANTHROPIC_MODEL || "claude-3-5-haiku-latest", system, messages);
+    const order =
+      preferred && preferred !== "auto"
+        ? [preferred]
+        : ["gemini", "openrouter", "groq", "xai", "openai", "anthropic", "nvidia"];
+
+    let chosen: { provider: string; key: string } | null = null;
+    for (const provider of order) {
+      let key = "";
+      if (byok && (!preferred || preferred === "auto" || preferred === provider)) key = byok;
+      if (!key && user) key = (await loadStoredKey(user.id, provider)) || "";
+      if (!key) key = envKey(provider);
+      if (key) {
+        chosen = { provider, key };
+        break;
       }
-      if (provider === "gemini") {
-        return callGemini(key, modelOverride || process.env.GEMINI_MODEL || "gemini-2.0-flash", system, messages);
+    }
+
+    if (!chosen) {
+      return NextResponse.json({
+        role: "assistant",
+        configured: false,
+        provider: "none",
+        content:
+          "No AI provider is configured. Open Oracle Chamber or Settings \u2192 API keys, save a Google Gemini or OpenRouter key, then ask again. This reply is not from a model.",
+      });
+    }
+
+    const run = async () => {
+      if (chosen!.provider === "anthropic") {
+        return callAnthropic(
+          chosen!.key,
+          modelOverride || process.env.ANTHROPIC_MODEL || "claude-3-5-haiku-latest",
+          system,
+          messages
+        );
       }
-      const c = COMPAT[provider];
-      return openAICompat(c.base, key, modelOverride || c.model, full, provider);
+      if (chosen!.provider === "gemini") {
+        return callGemini(
+          chosen!.key,
+          modelOverride || process.env.GEMINI_MODEL || "gemini-2.0-flash",
+          system,
+          messages
+        );
+      }
+      const c = COMPAT[chosen!.provider];
+      return openAICompat(c.base, chosen!.key, modelOverride || c.model, full, chosen!.provider);
     };
 
-    const finish = async (result: { content: string; provider: string; model: string; usage?: unknown }) => {
-      const tokens = estimateTokens(messages, result.content, result.usage as Record<string, number> | undefined);
+    try {
+      const result = await run();
+      const tokens = estimateTokens(messages, result.content, result.usage);
       if (user) {
-        await consumeUsage(user.id, "ai_requests", 1, user.role);
-        await consumeUsage(user.id, "ai_tokens", tokens, user.role);
+        try {
+          await consumeUsage(user.id, "ai_requests", 1, user.role);
+          await consumeUsage(user.id, "ai_tokens", tokens, user.role);
+        } catch {
+          /* quota bookkeeping must not hide the answer */
+        }
       }
       return NextResponse.json({
         role: "assistant",
+        configured: true,
         content: result.content,
         provider: result.provider,
         model: result.model,
@@ -139,61 +189,13 @@ export async function POST(req: NextRequest) {
         usage: result.usage,
         tokensEstimated: tokens,
       });
-    };
-
-    if (byok && preferred && preferred !== "auto") {
-      try {
-        const result = await run(preferred, byok);
-        return await finish(result);
-      } catch (e) {
-        return NextResponse.json({ error: e instanceof Error ? e.message : "Provider error" }, { status: 502 });
-      }
-    }
-
-    const provider = resolveProvider(preferred);
-    if (!provider) {
-      const content = demoReply(agent?.name || "NEXUS AI", messages[messages.length - 1]?.content || "");
-      const tokens = estimateTokens(messages, content);
-      if (user) {
-        await consumeUsage(user.id, "ai_requests", 1, user.role);
-        await consumeUsage(user.id, "ai_tokens", tokens, user.role);
-      }
-      return NextResponse.json({
-        role: "assistant",
-        content,
-        provider: "demo",
-        agentId: agent?.id,
-        tokensEstimated: tokens,
-      });
-    }
-
-    try {
-      let key = "";
-      if (provider === "anthropic") key = process.env.ANTHROPIC_API_KEY || "";
-      else if (provider === "gemini") key = process.env.GOOGLE_GENERATIVE_AI_API_KEY || process.env.GEMINI_API_KEY || "";
-      else {
-        for (const e of COMPAT[provider].env) {
-          if (process.env[e]) { key = process.env[e]!; break; }
-        }
-      }
-      const result = await run(provider, key);
-      return await finish(result);
     } catch (e) {
-      console.error("[ai/chat]", e);
-      return NextResponse.json({ error: e instanceof Error ? e.message : "AI request failed" }, { status: 502 });
+      return NextResponse.json(
+        { error: e instanceof Error ? e.message : "AI request failed", provider: chosen.provider },
+        { status: 502 }
+      );
     }
-  } catch (e) {
+  } catch {
     return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   }
-}
-
-function demoReply(agentName: string, last: string): string {
-  const lower = last.toLowerCase();
-  if (lower.includes("pass") || lower.includes("qr")) {
-    return `**${agentName}** — Smart Pass: publish event → guests register → unique QR by email → scan at /scan/[eventId] → entry/exit logged, duplicates rejected.`;
-  }
-  if (lower.includes("invite") || lower.includes("email")) {
-    return `**${agentName}** draft: You're invited to **Annual Farewell 2026**. Your digital entry pass follows after registration.`;
-  }
-  return `**${agentName}** — help with events, passes, gates, invitations. Try: "Organize a farewell for 400 students with QR passes."\n\n*(Demo mode — add XAI/GROQ/OPENAI/ANTHROPIC/GEMINI/NVIDIA keys or BYOK in Settings → API keys.)*`;
 }
