@@ -9,13 +9,16 @@
 
 html {
   scroll-behavior: smooth;
+  background: #070b14;
 }
 
 body {
   color: var(--foreground);
-  background: var(--background);
+  background: transparent;
   font-family: var(--font-inter), system-ui, sans-serif;
-  antialiased: true;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  min-height: 100vh;
 }
 
 @layer utilities {

@@ -5,8 +5,18 @@ import { getDb, ensureSchema } from "@/lib/db";
 import { encryptSecret } from "@/lib/auth/secrets";
 import { generateId } from "@/lib/auth/crypto";
 
+const PROVIDERS = [
+  "xai",
+  "groq",
+  "openrouter",
+  "openai",
+  "anthropic",
+  "gemini",
+  "nvidia",
+] as const;
+
 const putSchema = z.object({
-  provider: z.enum(["openai", "anthropic", "google"]),
+  provider: z.enum(PROVIDERS),
   apiKey: z.string().min(8).max(500),
   label: z.string().max(80).optional(),
 });
@@ -29,6 +39,7 @@ export async function GET(req: NextRequest) {
       lastUsedAt: r.last_used_at,
       configured: true,
     })),
+    providers: PROVIDERS,
   });
 }
 

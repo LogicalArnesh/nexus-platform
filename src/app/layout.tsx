@@ -25,14 +25,7 @@ export const metadata: Metadata = {
     title: "NEXUS — AI-Powered Organizational Operating System",
     description: "AI + Events + Smart Passes. The intelligent OS for organizations.",
   },
-  twitter: {
-    card: "summary_large_image",
-    title: "NEXUS Platform",
-    description: "AI-powered organizational operating system",
-  },
-  icons: {
-    icon: "/favicon.svg",
-  },
+  icons: { icon: "/favicon.svg" },
 };
 
 export default function RootLayout({
@@ -40,9 +33,9 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" className="dark">
-      <body className={`${inter.variable} font-sans antialiased bg-nexus-bg text-white`}>
+      <body className={`${inter.variable} font-sans antialiased text-white relative`}>
         <LiveCanvas />
-        {children}
+        <div className="relative z-10 min-h-screen">{children}</div>
       </body>
     </html>
   );
