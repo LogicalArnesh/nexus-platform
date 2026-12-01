@@ -1,9 +1,16 @@
 import { getDb, ensureSchema } from "@/lib/db";
 import { createHash, randomBytes } from "crypto";
 
-function hash(t: string) { return createHash("sha256").update(t).digest("hex"); }
-function id(p = "log") { return `${p}_${randomBytes(10).toString("hex")}`; }
-async function ready() { await ensureSchema(); return getDb(); }
+function hash(t: string) {
+  return createHash("sha256").update(t).digest("hex");
+}
+function id(p = "log") {
+  return `${p}_${randomBytes(10).toString("hex")}`;
+}
+async function ready() {
+  await ensureSchema();
+  return getDb();
+}
 
 export async function verifyPassToken(
   rawToken: string,
@@ -19,10 +26,15 @@ export async function verifyPassToken(
           WHERE p.token_hash = ?`,
     args: [hash(rawToken)],
   });
-  const row = r.rows[0] as Record<string, unknown> | undefined;
+  const row = r.rows[0] as unknown as Record<string, unknown> | undefined;
   if (!row) return { ok: false as const, result: "rejected", reason: "Invalid pass" };
   if (row.status === "revoked") {
-    return { ok: false as const, result: "rejected", reason: "Pass revoked", attendeeName: String(row.full_name) };
+    return {
+      ok: false as const,
+      result: "rejected",
+      reason: "Pass revoked",
+      attendeeName: String(row.full_name),
+    };
   }
 
   if (action === "check") {
@@ -50,7 +62,7 @@ export async function verifyPassToken(
     }
     await db.execute({
       sql: `UPDATE passes SET entry_at = datetime('now'), scanned_at = datetime('now'), exit_at = NULL, status = 'active' WHERE id = ?`,
-      args: [row.id as string],
+      args: [String(row.id)],
     });
   } else if (action === "exit") {
     if (!row.entry_at) {
@@ -63,14 +75,14 @@ export async function verifyPassToken(
     }
     await db.execute({
       sql: `UPDATE passes SET exit_at = datetime('now'), scanned_at = datetime('now') WHERE id = ?`,
-      args: [row.id as string],
+      args: [String(row.id)],
     });
   }
 
   const logId = id("log");
   await db.execute({
     sql: `INSERT INTO attendance_logs (id, pass_id, event_id, action, scanned_by) VALUES (?, ?, ?, ?, ?)`,
-    args: [logId, row.id as string, row.event_id as string, action, scannedBy || null],
+    args: [logId, String(row.id), String(row.event_id), action, scannedBy || null],
   });
 
   return {
