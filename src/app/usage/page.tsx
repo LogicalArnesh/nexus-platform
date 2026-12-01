@@ -40,6 +40,8 @@ export default function UsagePage() {
   const [usage, setUsage] = useState<Usage | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [emailing, setEmailing] = useState(false);
+  const [emailMsg, setEmailMsg] = useState("");
 
   useEffect(() => {
     fetch("/api/usage")
@@ -71,11 +73,40 @@ export default function UsagePage() {
               Current period limits, consumption, and remaining capacity.
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={emailing || !!error}
+              onClick={async () => {
+                setEmailMsg("");
+                setEmailing(true);
+                try {
+                  const res = await fetch("/api/usage/email", { method: "POST" });
+                  const d = await res.json();
+                  if (!res.ok) setEmailMsg(d.error || "Failed to email");
+                  else setEmailMsg("Report sent to your email (PDF + text).");
+                } catch {
+                  setEmailMsg("Network error");
+                } finally {
+                  setEmailing(false);
+                }
+              }}
+            >
+              {emailing ? "Sending\u2026" : "Email me report"}
+            </Button>
             <Link href="/dashboard"><Button variant="outline" size="sm">Dashboard</Button></Link>
             <Link href="/settings/api-keys"><Button size="sm">API keys</Button></Link>
           </div>
         </div>
+
+        {emailMsg && (
+          <div className={`text-sm rounded-xl px-4 py-2 border ${
+            emailMsg.includes("sent") ? "border-emerald-500/30 text-emerald-300" : "border-red-500/30 text-red-300"
+          }`}>
+            {emailMsg}
+          </div>
+        )}
 
         {loading && (
           <div className="rounded-2xl border border-nexus-border bg-nexus-card/40 p-8 text-sm text-nexus-muted">
@@ -135,8 +166,8 @@ export default function UsagePage() {
               </div>
             </div>
             <p className="text-xs text-nexus-muted leading-relaxed">
-              When a limit is reached, NEXUS blocks that action and sends a short usage notice to your email
-              with a breakdown of consumption. Admin accounts are never limited.
+              When a limit is reached, NEXUS blocks that action and emails a usage notice with PDF breakdown.
+              Use <strong>Email me report</strong> anytime for a professional summary. Admin accounts are never limited.
             </p>
           </>
         )}
