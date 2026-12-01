@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getAgent, BUILTIN_AGENTS } from "@/lib/ai/agents";
+import { getUserFromSessionToken } from "@/lib/auth/service";
+import { consumeUsage } from "@/lib/usage";
 
 /**
  * Multi-provider AI: xAI/Grok, Groq, OpenRouter, OpenAI, Anthropic, Gemini, NVIDIA + BYOK
@@ -92,6 +94,15 @@ const COMPAT: Record<string, { base: string; env: string[]; model: string }> = {
   nvidia: { base: "https://integrate.api.nvidia.com/v1", env: ["NVIDIA_API_KEY"], model: "meta/llama-3.1-70b-instruct" },
 };
 
+function estimateTokens(messages: Msg[], reply: string, usage?: Record<string, number>) {
+  if (usage) {
+    const t = Number(usage.total_tokens || 0) || (Number(usage.prompt_tokens || usage.input_tokens || 0) + Number(usage.completion_tokens || usage.output_tokens || 0));
+    if (t > 0) return t;
+  }
+  const textLen = messages.reduce((s, m) => s + m.content.length, 0) + (reply?.length || 0);
+  return Math.max(1, Math.ceil(textLen / 4));
+}
+
 export async function POST(req: NextRequest) {
   try {
     const parsed = bodySchema.safeParse(await req.json());
@@ -100,6 +111,7 @@ export async function POST(req: NextRequest) {
     const agent = agentId ? getAgent(agentId) : BUILTIN_AGENTS[0];
     const system = agent?.systemPrompt || "You are NEXUS AI, assistant for events, passes, and org operations.";
     const full: Msg[] = [{ role: "system", content: system }, ...messages];
+    const user = await getUserFromSessionToken(req.cookies.get("nexus_session")?.value);
 
     const run = async (provider: string, key: string) => {
       if (provider === "anthropic") {
@@ -112,10 +124,27 @@ export async function POST(req: NextRequest) {
       return openAICompat(c.base, key, modelOverride || c.model, full, provider);
     };
 
+    const finish = async (result: { content: string; provider: string; model: string; usage?: unknown }) => {
+      const tokens = estimateTokens(messages, result.content, result.usage as Record<string, number> | undefined);
+      if (user) {
+        await consumeUsage(user.id, "ai_requests", 1, user.role);
+        await consumeUsage(user.id, "ai_tokens", tokens, user.role);
+      }
+      return NextResponse.json({
+        role: "assistant",
+        content: result.content,
+        provider: result.provider,
+        model: result.model,
+        agentId: agent?.id,
+        usage: result.usage,
+        tokensEstimated: tokens,
+      });
+    };
+
     if (byok && preferred && preferred !== "auto") {
       try {
         const result = await run(preferred, byok);
-        return NextResponse.json({ role: "assistant", content: result.content, provider: result.provider, model: result.model, agentId: agent?.id, usage: result.usage });
+        return await finish(result);
       } catch (e) {
         return NextResponse.json({ error: e instanceof Error ? e.message : "Provider error" }, { status: 502 });
       }
@@ -123,11 +152,18 @@ export async function POST(req: NextRequest) {
 
     const provider = resolveProvider(preferred);
     if (!provider) {
+      const content = demoReply(agent?.name || "NEXUS AI", messages[messages.length - 1]?.content || "");
+      const tokens = estimateTokens(messages, content);
+      if (user) {
+        await consumeUsage(user.id, "ai_requests", 1, user.role);
+        await consumeUsage(user.id, "ai_tokens", tokens, user.role);
+      }
       return NextResponse.json({
         role: "assistant",
-        content: demoReply(agent?.name || "NEXUS AI", messages[messages.length - 1]?.content || ""),
+        content,
         provider: "demo",
         agentId: agent?.id,
+        tokensEstimated: tokens,
       });
     }
 
@@ -141,7 +177,7 @@ export async function POST(req: NextRequest) {
         }
       }
       const result = await run(provider, key);
-      return NextResponse.json({ role: "assistant", content: result.content, provider: result.provider, model: result.model, agentId: agent?.id, usage: result.usage });
+      return await finish(result);
     } catch (e) {
       console.error("[ai/chat]", e);
       return NextResponse.json({ error: e instanceof Error ? e.message : "AI request failed" }, { status: 502 });
@@ -159,5 +195,5 @@ function demoReply(agentName: string, last: string): string {
   if (lower.includes("invite") || lower.includes("email")) {
     return `**${agentName}** draft: You're invited to **Annual Farewell 2026**. Your digital entry pass follows after registration.`;
   }
-  return `**${agentName}** — help with events, passes, gates, invitations. Try: "Organize a farewell for 400 students with QR passes."\n\n*(Demo mode — add XAI/GROQ/OPENAI/ANTHROPIC/GEMINI/NVIDIA keys or BYOK in AI workspace.)*`;
+  return `**${agentName}** — help with events, passes, gates, invitations. Try: "Organize a farewell for 400 students with QR passes."\n\n*(Demo mode — add XAI/GROQ/OPENAI/ANTHROPIC/GEMINI/NVIDIA keys or BYOK in Settings → API keys.)*`;
 }
