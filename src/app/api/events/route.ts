@@ -16,7 +16,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ events: enriched });
   } catch (e) {
     console.error("[events GET]", e);
-    return NextResponse.json({ error: e instanceof Error ? e.message : "Failed", events: [] }, { status: 500 });
+    return NextResponse.json(
+      { error: e instanceof Error ? e.message : "Failed", events: [] },
+      { status: 500 }
+    );
   }
 }
 
@@ -30,18 +33,40 @@ const createSchema = z.object({
   status: z.enum(["draft", "published"]).optional(),
   mode: z.enum(["offline", "online", "hybrid"]).optional(),
   meetingUrl: z.string().url().optional().or(z.literal("")),
+  coverUrl: z.string().url().optional().or(z.literal("")),
+  isPaid: z.boolean().optional(),
+  priceCents: z.number().int().min(0).optional(),
+  currency: z.string().max(8).optional(),
 });
 
 export async function POST(req: NextRequest) {
   try {
     const body = createSchema.safeParse(await req.json());
     if (!body.success) {
-      return NextResponse.json({ error: "Invalid input" }, { status: 400 });
+      return NextResponse.json({ error: "Invalid input", details: body.error.flatten() }, { status: 400 });
     }
-    const event = await createEvent(body.data);
+    const data = body.data;
+    const event = await createEvent({
+      name: data.name,
+      description: data.description,
+      venue: data.venue,
+      startsAt: data.startsAt,
+      endsAt: data.endsAt,
+      capacity: data.capacity,
+      status: data.status,
+      mode: data.mode,
+      meetingUrl: data.meetingUrl || undefined,
+      coverUrl: data.coverUrl || undefined,
+      isPaid: data.isPaid,
+      priceCents: data.priceCents,
+      currency: data.currency,
+    });
     return NextResponse.json({ ok: true, event }, { status: 201 });
   } catch (e) {
     console.error("[events POST]", e);
-    return NextResponse.json({ error: e instanceof Error ? e.message : "Create failed" }, { status: 500 });
+    return NextResponse.json(
+      { error: e instanceof Error ? e.message : "Create failed" },
+      { status: 500 }
+    );
   }
 }
