@@ -12,13 +12,10 @@ const schema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const body = schema.safeParse(await req.json());
-    if (!body.success) {
-      return NextResponse.json({ error: "Invalid input" }, { status: 400 });
-    }
+    if (!body.success) return NextResponse.json({ error: "Invalid input" }, { status: 400 });
     const result = await verifyOtp(body.data);
-    if (!result.ok) {
-      return NextResponse.json({ error: result.error }, { status: 400 });
-    }
+    if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+
     if (body.data.purpose === "verify_email") {
       const db = getDb();
       const rows = await db.execute({
@@ -39,9 +36,11 @@ export async function POST(req: NextRequest) {
         return res;
       }
     }
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, verified: true });
   } catch (e) {
-    console.error("[auth/verify-otp]", e);
-    return NextResponse.json({ error: "Verification failed" }, { status: 500 });
+    return NextResponse.json(
+      { error: e instanceof Error ? e.message : "Failed" },
+      { status: 500 }
+    );
   }
 }

@@ -1,14 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getUserFromSession } from "@/lib/auth/service";
+import { getUserFromSessionToken } from "@/lib/auth/service";
+import { getUsageSnapshot } from "@/lib/usage";
 
 export async function GET(req: NextRequest) {
   try {
     const token = req.cookies.get("nexus_session")?.value;
-    const user = await getUserFromSession(token);
+    const user = await getUserFromSessionToken(token);
     if (!user) return NextResponse.json({ user: null }, { status: 401 });
-    return NextResponse.json({ user });
+    const usage = await getUsageSnapshot(user.id, user.role);
+    return NextResponse.json({ user, usage });
   } catch (e) {
-    console.error("[auth/me]", e);
-    return NextResponse.json({ user: null }, { status: 500 });
+    return NextResponse.json(
+      { error: e instanceof Error ? e.message : "Failed" },
+      { status: 500 }
+    );
   }
 }

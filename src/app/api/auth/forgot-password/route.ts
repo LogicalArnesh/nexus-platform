@@ -7,16 +7,13 @@ const schema = z.object({ email: z.string().email() });
 export async function POST(req: NextRequest) {
   try {
     const body = schema.safeParse(await req.json());
-    if (!body.success) {
-      return NextResponse.json({ error: "Invalid email" }, { status: 400 });
-    }
+    if (!body.success) return NextResponse.json({ error: "Invalid email" }, { status: 400 });
     await requestPasswordReset(body.data.email);
-    return NextResponse.json({
-      ok: true,
-      message: "If an account exists, a reset link was sent.",
-    });
+    return NextResponse.json({ ok: true });
   } catch (e) {
-    console.error("[auth/forgot]", e);
-    return NextResponse.json({ error: "Request failed" }, { status: 500 });
+    return NextResponse.json(
+      { error: e instanceof Error ? e.message : "Failed" },
+      { status: 500 }
+    );
   }
 }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { resetPassword } from "@/lib/auth/service";
+import { resetPasswordWithToken } from "@/lib/auth/service";
 
 const schema = z.object({
   token: z.string().min(10),
@@ -10,16 +10,14 @@ const schema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const body = schema.safeParse(await req.json());
-    if (!body.success) {
-      return NextResponse.json({ error: "Invalid input" }, { status: 400 });
-    }
-    const result = await resetPassword(body.data.token, body.data.password);
-    if (!result.ok) {
-      return NextResponse.json({ error: result.error }, { status: 400 });
-    }
-    return NextResponse.json({ ok: true, message: "Password updated. You can sign in." });
+    if (!body.success) return NextResponse.json({ error: "Invalid input" }, { status: 400 });
+    const result = await resetPasswordWithToken(body.data.token, body.data.password);
+    if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+    return NextResponse.json({ ok: true });
   } catch (e) {
-    console.error("[auth/reset]", e);
-    return NextResponse.json({ error: "Reset failed" }, { status: 500 });
+    return NextResponse.json(
+      { error: e instanceof Error ? e.message : "Failed" },
+      { status: 500 }
+    );
   }
 }

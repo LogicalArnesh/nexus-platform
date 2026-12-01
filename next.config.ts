@@ -7,11 +7,6 @@ const nextConfig: NextConfig = {
       { protocol: "https", hostname: "avatars.githubusercontent.com" },
     ],
   },
-  experimental: {
-    serverActions: {
-      bodySizeLimit: "4mb",
-    },
-  },
 };
 
 export default nextConfig;
