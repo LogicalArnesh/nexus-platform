@@ -13,6 +13,7 @@ import {
   BarChart3,
   Sparkles,
   Users,
+  HelpCircle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -22,6 +23,8 @@ const links = [
   { href: "/workspace/demo/passes", label: "Passes", icon: QrCode },
   { href: "/workspace/demo/ai", label: "AI Workspace", icon: Bot },
   { href: "/chamber", label: "Oracle Chamber", icon: Sparkles },
+  { href: "/chamber/tarot", label: "Tarot reading", icon: Sparkles },
+  { href: "/chamber/guess", label: "Twenty questions", icon: HelpCircle },
   { href: "/settings/api-keys", label: "API keys", icon: Key },
   { href: "/usage", label: "Usage", icon: BarChart3 },
   { href: "/workspace/demo/communications", label: "Email", icon: Mail },
@@ -38,9 +41,9 @@ export function Sidebar() {
         <img src="/logo.png" alt="" className="h-8 w-8 rounded-lg object-cover" />
         <span className="font-bold tracking-tight">NEXUS AI</span>
       </div>
-      <nav className="flex-1 p-3 space-y-1">
+      <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
         {links.map((l) => {
-          const active = pathname === l.href || pathname.startsWith(l.href + "/");
+          const active = pathname === l.href;
           return (
             <Link
               key={l.href}
