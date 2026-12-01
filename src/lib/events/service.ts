@@ -37,12 +37,19 @@ export async function getEvent(eventId: string) {
 export async function createEvent(input: {
   name: string; description?: string; venue?: string; startsAt?: string; endsAt?: string;
   capacity?: number; status?: "draft" | "published"; createdBy?: string;
+  mode?: "offline" | "online" | "hybrid"; meetingUrl?: string;
 }) {
   const db = await ready();
   const eventId = id("evt");
   await db.execute({
-    sql: `INSERT INTO events (id, name, description, venue, starts_at, ends_at, capacity, status, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    args: [eventId, input.name.trim(), input.description || null, input.venue || null, input.startsAt || null, input.endsAt || null, input.capacity ?? 0, input.status || "draft", input.createdBy || null],
+    sql: `INSERT INTO events (id, name, description, venue, starts_at, ends_at, capacity, status, created_by, mode, meeting_url)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    args: [
+      eventId, input.name.trim(), input.description || null, input.venue || null,
+      input.startsAt || null, input.endsAt || null, input.capacity ?? 0,
+      input.status || "draft", input.createdBy || null,
+      input.mode || "offline", input.meetingUrl || null,
+    ],
   });
   return getEvent(eventId);
 }
@@ -129,19 +136,7 @@ export async function registerForEvent(input: {
   return { ok: true as const, attendeeId, passId, publicId, passUrl, passToken };
 }
 
-export async function verifyPassToken(rawToken: string) {
-  const db = await ready();
-  const r = await db.execute({
-    sql: `SELECT p.*, a.full_name, e.name as event_name FROM passes p JOIN attendees a ON a.id = p.attendee_id JOIN events e ON e.id = p.event_id WHERE p.token_hash = ?`,
-    args: [hash(rawToken)],
-  });
-  const row = r.rows[0] as Record<string, unknown> | undefined;
-  if (!row) return { ok: false as const, result: "rejected", reason: "Invalid pass" };
-  if (row.status === "revoked") return { ok: false as const, result: "rejected", reason: "Pass revoked" };
-  if (row.scanned_at) return { ok: false as const, result: "rejected", reason: "Already scanned", attendeeName: String(row.full_name) };
-  await db.execute({ sql: "UPDATE passes SET scanned_at = datetime('now'), status = 'used' WHERE id = ?", args: [row.id as string] });
-  return { ok: true as const, result: "accepted", attendeeName: String(row.full_name), category: String(row.category || "General"), eventName: String(row.event_name) };
-}
+export { verifyPassToken } from "./verify-pass";
 
 export async function getPassByToken(rawToken: string) {
   const db = await ready();
