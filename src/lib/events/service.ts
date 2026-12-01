@@ -6,25 +6,58 @@ import {
 } from "@/lib/email";
 import { createHash, randomBytes } from "crypto";
 
-function token() { return randomBytes(32).toString("base64url"); }
-function hash(t: string) { return createHash("sha256").update(t).digest("hex"); }
-function pubId() { return `nx_${randomBytes(8).toString("hex")}`; }
-function id(p = "evt") { return `${p}_${randomBytes(10).toString("hex")}`; }
+function token() {
+  return randomBytes(32).toString("base64url");
+}
+function hash(t: string) {
+  return createHash("sha256").update(t).digest("hex");
+}
+function pubId() {
+  return `nx_${randomBytes(8).toString("hex")}`;
+}
+function id(p = "evt") {
+  return `${p}_${randomBytes(10).toString("hex")}`;
+}
 
-async function ready() { await ensureSchema(); return getDb(); }
+async function ready() {
+  await ensureSchema();
+  return getDb();
+}
 
 export type EventRow = {
-  id: string; name: string; description: string | null; venue: string | null;
-  starts_at: string | null; ends_at: string | null; capacity: number; status: string; created_at: string;
+  id: string;
+  name: string;
+  description: string | null;
+  venue: string | null;
+  starts_at: string | null;
+  ends_at: string | null;
+  capacity: number;
+  status: string;
+  created_at: string;
+  mode?: string;
+  meeting_url?: string | null;
+};
+
+type AttendeeRow = {
+  id: string;
+  full_name: string;
+  email: string;
+  category: string;
 };
 
 export async function listEvents(status?: string) {
   const db = await ready();
   if (status) {
-    const r = await db.execute({ sql: "SELECT * FROM events WHERE status = ? ORDER BY created_at DESC", args: [status] });
+    const r = await db.execute({
+      sql: "SELECT * FROM events WHERE status = ? ORDER BY created_at DESC",
+      args: [status],
+    });
     return r.rows as unknown as EventRow[];
   }
-  const r = await db.execute("SELECT * FROM events ORDER BY created_at DESC");
+  const r = await db.execute({
+    sql: "SELECT * FROM events ORDER BY created_at DESC",
+    args: [],
+  });
   return r.rows as unknown as EventRow[];
 }
 
@@ -35,9 +68,16 @@ export async function getEvent(eventId: string) {
 }
 
 export async function createEvent(input: {
-  name: string; description?: string; venue?: string; startsAt?: string; endsAt?: string;
-  capacity?: number; status?: "draft" | "published"; createdBy?: string;
-  mode?: "offline" | "online" | "hybrid"; meetingUrl?: string;
+  name: string;
+  description?: string;
+  venue?: string;
+  startsAt?: string;
+  endsAt?: string;
+  capacity?: number;
+  status?: "draft" | "published";
+  createdBy?: string;
+  mode?: "offline" | "online" | "hybrid";
+  meetingUrl?: string;
 }) {
   const db = await ready();
   const eventId = id("evt");
@@ -45,10 +85,17 @@ export async function createEvent(input: {
     sql: `INSERT INTO events (id, name, description, venue, starts_at, ends_at, capacity, status, created_by, mode, meeting_url)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
-      eventId, input.name.trim(), input.description || null, input.venue || null,
-      input.startsAt || null, input.endsAt || null, input.capacity ?? 0,
-      input.status || "draft", input.createdBy || null,
-      input.mode || "offline", input.meetingUrl || null,
+      eventId,
+      input.name.trim(),
+      input.description || null,
+      input.venue || null,
+      input.startsAt || null,
+      input.endsAt || null,
+      input.capacity ?? 0,
+      input.status || "draft",
+      input.createdBy || null,
+      input.mode || "offline",
+      input.meetingUrl || null,
     ],
   });
   return getEvent(eventId);
@@ -56,30 +103,46 @@ export async function createEvent(input: {
 
 export async function updateEventStatus(eventId: string, status: string) {
   const db = await ready();
-  await db.execute({ sql: "UPDATE events SET status = ?, updated_at = datetime('now') WHERE id = ?", args: [status, eventId] });
+  await db.execute({
+    sql: "UPDATE events SET status = ?, updated_at = datetime('now') WHERE id = ?",
+    args: [status, eventId],
+  });
   return getEvent(eventId);
 }
 
 export async function countAttendees(eventId: string) {
   const db = await ready();
-  const r = await db.execute({ sql: "SELECT COUNT(*) as c FROM attendees WHERE event_id = ?", args: [eventId] });
+  const r = await db.execute({
+    sql: "SELECT COUNT(*) as c FROM attendees WHERE event_id = ?",
+    args: [eventId],
+  });
   return Number(r.rows[0]?.c ?? 0);
 }
 
 export async function countPasses(eventId: string) {
   const db = await ready();
-  const r = await db.execute({ sql: "SELECT COUNT(*) as c FROM passes WHERE event_id = ?", args: [eventId] });
+  const r = await db.execute({
+    sql: "SELECT COUNT(*) as c FROM passes WHERE event_id = ?",
+    args: [eventId],
+  });
   return Number(r.rows[0]?.c ?? 0);
 }
 
-export async function listAttendees(eventId: string) {
+export async function listAttendees(eventId: string): Promise<AttendeeRow[]> {
   const db = await ready();
-  const r = await db.execute({ sql: "SELECT * FROM attendees WHERE event_id = ? ORDER BY created_at DESC", args: [eventId] });
-  return r.rows;
+  const r = await db.execute({
+    sql: "SELECT * FROM attendees WHERE event_id = ? ORDER BY created_at DESC",
+    args: [eventId],
+  });
+  return r.rows as unknown as AttendeeRow[];
 }
 
 export async function registerForEvent(input: {
-  eventId: string; fullName: string; email: string; phone?: string; category?: string;
+  eventId: string;
+  fullName: string;
+  email: string;
+  phone?: string;
+  category?: string;
 }) {
   const db = await ready();
   const event = await getEvent(input.eventId);
@@ -91,13 +154,23 @@ export async function registerForEvent(input: {
     if (n >= cap) return { ok: false as const, error: "Event is full" };
   }
   const email = input.email.trim().toLowerCase();
-  const existing = await db.execute({ sql: "SELECT id FROM attendees WHERE event_id = ? AND email = ?", args: [input.eventId, email] });
+  const existing = await db.execute({
+    sql: "SELECT id FROM attendees WHERE event_id = ? AND email = ?",
+    args: [input.eventId, email],
+  });
   if (existing.rows.length > 0) return { ok: false as const, error: "Already registered with this email" };
 
   const attendeeId = id("att");
   await db.execute({
     sql: `INSERT INTO attendees (id, event_id, full_name, email, phone, category, status) VALUES (?, ?, ?, ?, ?, ?, 'registered')`,
-    args: [attendeeId, input.eventId, input.fullName.trim(), email, input.phone || null, input.category || "General"],
+    args: [
+      attendeeId,
+      input.eventId,
+      input.fullName.trim(),
+      email,
+      input.phone || null,
+      input.category || "General",
+    ],
   });
 
   const passToken = token();
@@ -131,7 +204,9 @@ export async function registerForEvent(input: {
         verifyUrl: passUrl,
       }),
     });
-  } catch (e) { console.error("[register emails]", e); }
+  } catch (e) {
+    console.error("[register emails]", e);
+  }
 
   return { ok: true as const, attendeeId, passId, publicId, passUrl, passToken };
 }
@@ -144,7 +219,7 @@ export async function getPassByToken(rawToken: string) {
     sql: `SELECT p.public_id, p.category, p.status, p.scanned_at, a.full_name, e.name as event_name, e.venue, e.starts_at FROM passes p JOIN attendees a ON a.id = p.attendee_id JOIN events e ON e.id = p.event_id WHERE p.token_hash = ?`,
     args: [hash(rawToken)],
   });
-  return (r.rows[0] as Record<string, unknown>) || null;
+  return (r.rows[0] as unknown as Record<string, unknown>) || null;
 }
 
 export async function issuePassesForEvent(eventId: string) {
@@ -154,9 +229,11 @@ export async function issuePassesForEvent(eventId: string) {
   if (!event) return { ok: false as const, error: "Event not found" };
   let created = 0;
   const base = process.env.NEXT_PUBLIC_APP_URL || "https://nexusai.vercel.app";
-  for (const a of attendees) {
-    const att = a as { id: string; full_name: string; email: string; category: string };
-    const existing = await db.execute({ sql: "SELECT id FROM passes WHERE attendee_id = ?", args: [att.id] });
+  for (const att of attendees) {
+    const existing = await db.execute({
+      sql: "SELECT id FROM passes WHERE attendee_id = ?",
+      args: [att.id],
+    });
     if (existing.rows.length > 0) continue;
     const passToken = token();
     await db.execute({
@@ -169,9 +246,15 @@ export async function issuePassesForEvent(eventId: string) {
         await sendEmail({
           to: att.email,
           subject: `Your pass · ${event.name}`,
-          html: passDeliveryHtml({ attendeeName: att.full_name, eventName: event.name, verifyUrl: `${base}/v/${passToken}` }),
+          html: passDeliveryHtml({
+            attendeeName: att.full_name,
+            eventName: event.name,
+            verifyUrl: `${base}/v/${passToken}`,
+          }),
         });
-      } catch { /* continue */ }
+      } catch {
+        /* continue */
+      }
     }
   }
   return { ok: true as const, created };
