@@ -15,6 +15,7 @@ export async function GET(req: NextRequest) {
             FROM users u
             LEFT JOIN memberships m ON m.user_id = u.id
             ORDER BY u.created_at DESC LIMIT 100`,
+      args: [],
     });
     return NextResponse.json({ members: rows.rows });
   } catch (e) {
