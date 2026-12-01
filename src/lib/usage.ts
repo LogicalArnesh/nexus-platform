@@ -1,7 +1,9 @@
 import { getDb, ensureSchema } from "@/lib/db";
+import { sendEmail, quotaExceededEmailHtml } from "@/lib/email";
+import { generateId } from "@/lib/auth/crypto";
+import { buildUsageReportPdf } from "@/lib/reports/usage-pdf";
 
 export type PlanId = "free" | "starter" | "pro" | "business" | "enterprise";
-
 export type UsageMetric =
   | "ai_tokens"
   | "ai_requests"
@@ -14,46 +16,10 @@ export const PLAN_LIMITS: Record<
   PlanId,
   Record<UsageMetric, number> & { label: string; priceInr: number }
 > = {
-  free: {
-    label: "Free",
-    priceInr: 0,
-    ai_tokens: 50_000,
-    ai_requests: 50,
-    passes: 25,
-    emails: 50,
-    events: 2,
-    storage_mb: 100,
-  },
-  starter: {
-    label: "Starter",
-    priceInr: 399,
-    ai_tokens: 500_000,
-    ai_requests: 500,
-    passes: 200,
-    emails: 500,
-    events: 10,
-    storage_mb: 1024,
-  },
-  pro: {
-    label: "Pro",
-    priceInr: 999,
-    ai_tokens: 2_000_000,
-    ai_requests: 2_000,
-    passes: 1_000,
-    emails: 2_000,
-    events: 50,
-    storage_mb: 5_120,
-  },
-  business: {
-    label: "Business",
-    priceInr: 2_999,
-    ai_tokens: 10_000_000,
-    ai_requests: 10_000,
-    passes: 5_000,
-    emails: 10_000,
-    events: 200,
-    storage_mb: 20_480,
-  },
+  free: { label: "Free", priceInr: 0, ai_tokens: 50000, ai_requests: 50, passes: 25, emails: 50, events: 2, storage_mb: 100 },
+  starter: { label: "Starter", priceInr: 399, ai_tokens: 500000, ai_requests: 500, passes: 200, emails: 500, events: 10, storage_mb: 1024 },
+  pro: { label: "Pro", priceInr: 999, ai_tokens: 2000000, ai_requests: 2000, passes: 1000, emails: 2000, events: 50, storage_mb: 5120 },
+  business: { label: "Business", priceInr: 2999, ai_tokens: 10000000, ai_requests: 10000, passes: 5000, emails: 10000, events: 200, storage_mb: 20480 },
   enterprise: {
     label: "Enterprise",
     priceInr: 0,
@@ -66,6 +32,22 @@ export const PLAN_LIMITS: Record<
   },
 };
 
+export const METRIC_LABELS: Record<UsageMetric, string> = {
+  ai_tokens: "AI tokens",
+  ai_requests: "AI requests",
+  passes: "Passes",
+  emails: "Emails",
+  events: "Events",
+  storage_mb: "Storage (MB)",
+};
+
+function fmt(n: number) {
+  if (n >= Number.MAX_SAFE_INTEGER / 2) return "\u221e";
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n);
+}
+
 export async function ensureUsageRow(userId: string, plan: PlanId = "free") {
   await ensureSchema();
   const db = getDb();
@@ -75,10 +57,8 @@ export async function ensureUsageRow(userId: string, plan: PlanId = "free") {
   });
   if (existing.rows.length > 0) return;
   await db.execute({
-    sql: `INSERT INTO usage_counters (
-      user_id, plan, period_start,
-      ai_tokens, ai_requests, passes, emails, events, storage_mb
-    ) VALUES (?, ?, datetime('now'), 0, 0, 0, 0, 0, 0)`,
+    sql: `INSERT INTO usage_counters (user_id, plan, period_start, ai_tokens, ai_requests, passes, emails, events, storage_mb)
+          VALUES (?, ?, datetime('now'), 0, 0, 0, 0, 0, 0)`,
     args: [userId, plan],
   });
 }
@@ -87,6 +67,7 @@ export type UsageSnapshot = {
   plan: PlanId;
   planLabel: string;
   isUnlimited: boolean;
+  periodStart: string;
   metrics: Array<{
     key: UsageMetric;
     used: number;
@@ -96,13 +77,9 @@ export type UsageSnapshot = {
   }>;
 };
 
-export async function getUsageSnapshot(
-  userId: string,
-  role?: string
-): Promise<UsageSnapshot> {
+export async function getUsageSnapshot(userId: string, role?: string): Promise<UsageSnapshot> {
   await ensureSchema();
   const db = getDb();
-
   const userRows = await db.execute({
     sql: "SELECT plan, role FROM users WHERE id = ?",
     args: [userId],
@@ -113,43 +90,108 @@ export async function getUsageSnapshot(
     userRole === "platform_owner" || userRole === "platform_admin" || plan === "enterprise";
 
   await ensureUsageRow(userId, plan);
-
   const rows = await db.execute({
     sql: "SELECT * FROM usage_counters WHERE user_id = ?",
     args: [userId],
   });
-  const c = rows.rows[0] as Record<string, number | string>;
+  const c = (rows.rows[0] || {}) as Record<string, number | string>;
   const limits = PLAN_LIMITS[plan];
-
-  const keys: UsageMetric[] = [
-    "ai_tokens",
-    "ai_requests",
-    "passes",
-    "emails",
-    "events",
-    "storage_mb",
-  ];
-
-  const metrics = keys.map((key) => {
-    const used = Number(c[key] || 0);
-    const limit = isAdmin ? Number.MAX_SAFE_INTEGER : limits[key];
-    const percent =
-      limit === Number.MAX_SAFE_INTEGER
-        ? 0
-        : Math.min(100, Math.round((used / Math.max(limit, 1)) * 100));
-    const remaining =
-      limit === Number.MAX_SAFE_INTEGER
-        ? Number.MAX_SAFE_INTEGER
-        : Math.max(0, limit - used);
-    return { key, used, limit, percent, remaining };
-  });
+  const keys: UsageMetric[] = ["ai_tokens", "ai_requests", "passes", "emails", "events", "storage_mb"];
 
   return {
     plan,
     planLabel: limits.label,
     isUnlimited: isAdmin,
-    metrics,
+    periodStart: String(c.period_start || ""),
+    metrics: keys.map((key) => {
+      const used = Number(c[key] || 0);
+      const limit = isAdmin ? Number.MAX_SAFE_INTEGER : limits[key];
+      const percent =
+        limit === Number.MAX_SAFE_INTEGER
+          ? 0
+          : Math.min(100, Math.round((used / Math.max(limit, 1)) * 100));
+      const remaining =
+        limit === Number.MAX_SAFE_INTEGER
+          ? Number.MAX_SAFE_INTEGER
+          : Math.max(0, limit - used);
+      return { key, used, limit, percent, remaining };
+    }),
   };
+}
+
+async function notifyQuota(
+  userId: string,
+  metric: UsageMetric,
+  used: number,
+  limit: number,
+  plan: PlanId
+) {
+  try {
+    const db = getDb();
+    const u = await db.execute({
+      sql: "SELECT email, full_name FROM users WHERE id = ?",
+      args: [userId],
+    });
+    const email = u.rows[0]?.email as string | undefined;
+    if (!email) return;
+
+    const fullName = u.rows[0]?.full_name ? String(u.rows[0].full_name) : undefined;
+    const snap = await getUsageSnapshot(userId);
+    const base =
+      process.env.NEXT_PUBLIC_APP_URL || "https://nexusai-three-mauve.vercel.app";
+    const rows = snap.metrics.map((m) => ({
+      label: METRIC_LABELS[m.key],
+      used: fmt(m.used),
+      limit: fmt(m.limit),
+      percent: snap.isUnlimited ? "\u2014" : `${m.percent}%`,
+    }));
+
+    let pdfBytes: Uint8Array | null = null;
+    try {
+      pdfBytes = await buildUsageReportPdf({
+        fullName,
+        email,
+        planLabel: PLAN_LIMITS[plan].label,
+        metricLabel: METRIC_LABELS[metric],
+        used,
+        limit,
+        rows,
+      });
+    } catch (e) {
+      console.error("[usage-pdf]", e);
+    }
+
+    await sendEmail({
+      to: email,
+      subject: `Usage limit \u00b7 ${METRIC_LABELS[metric]} \u00b7 NEXUS`,
+      html: quotaExceededEmailHtml({
+        fullName,
+        planLabel: PLAN_LIMITS[plan].label,
+        metricLabel: METRIC_LABELS[metric],
+        used,
+        limit,
+        rows,
+        upgradeUrl: `${base}/usage`,
+      }),
+      text: `You reached the ${METRIC_LABELS[metric]} limit (${used}/${limit}) on ${PLAN_LIMITS[plan].label}. See attached PDF.`,
+      attachments: pdfBytes
+        ? [
+            {
+              filename: `nexus-usage-${new Date().toISOString().slice(0, 10)}.pdf`,
+              content: pdfBytes,
+              contentType: "application/pdf",
+            },
+          ]
+        : undefined,
+    });
+
+    await db.execute({
+      sql: `INSERT INTO audit_logs (id, actor_id, action, meta) VALUES (?, ?, 'quota.exceeded', ?)`,
+      args: [generateId("aud"), userId, JSON.stringify({ metric, used, limit, plan, pdf: Boolean(pdfBytes) })],
+    });
+  } catch (e) {
+    console.error("[quota-email]", e);
+  }
 }
 
 export async function consumeUsage(
@@ -166,11 +208,13 @@ export async function consumeUsage(
   });
   const plan = (userRows.rows[0]?.plan as PlanId) || "free";
   const userRole = role || String(userRows.rows[0]?.role || "member");
+
   if (
     userRole === "platform_owner" ||
     userRole === "platform_admin" ||
     plan === "enterprise"
   ) {
+    await ensureUsageRow(userId, plan);
     await db.execute({
       sql: `UPDATE usage_counters SET ${metric} = ${metric} + ? WHERE user_id = ?`,
       args: [amount, userId],
@@ -179,21 +223,19 @@ export async function consumeUsage(
   }
 
   await ensureUsageRow(userId, plan);
-  const limits = PLAN_LIMITS[plan];
-  const limit = limits[metric];
-
+  const limit = PLAN_LIMITS[plan][metric];
   const rows = await db.execute({
     sql: `SELECT ${metric} AS used FROM usage_counters WHERE user_id = ?`,
     args: [userId],
   });
   const used = Number(rows.rows[0]?.used || 0);
   if (used + amount > limit) {
+    await notifyQuota(userId, metric, used, limit, plan);
     return {
       ok: false,
-      error: `Quota exceeded for ${metric}. Used ${used}/${limit} on ${limits.label} plan.`,
+      error: `Quota exceeded for ${METRIC_LABELS[metric]}. Used ${used}/${limit} on ${PLAN_LIMITS[plan].label} plan.`,
     };
   }
-
   await db.execute({
     sql: `UPDATE usage_counters SET ${metric} = ${metric} + ? WHERE user_id = ?`,
     args: [amount, userId],
