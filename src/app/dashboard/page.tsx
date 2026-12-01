@@ -57,10 +57,10 @@ export default function DashboardPage() {
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {[
-          { label: "Programs", value: events.length, href: "/workspace/default/events" },
+          { label: "Programs", value: events.length, href: "/workspace/demo/events" },
           { label: "Published", value: published, href: "/events" },
-          { label: "Attendees", value: totalAttendees, href: "/workspace/default/events" },
-          { label: "Passes", value: totalPasses, href: "/workspace/default/passes" },
+          { label: "Attendees", value: totalAttendees, href: "/workspace/demo/events" },
+          { label: "Passes", value: totalPasses, href: "/workspace/demo/passes" },
         ].map((c) => (
           <Link
             key={c.label}
@@ -68,20 +68,16 @@ export default function DashboardPage() {
             className="rounded-2xl border border-nexus-border bg-nexus-card/60 p-4 hover:border-nexus-primary/50 hover:shadow-glow-sm transition-all duration-300 hover:-translate-y-0.5"
           >
             <div className="text-xs uppercase tracking-wider text-nexus-muted">{c.label}</div>
-            <div className="mt-1 text-2xl font-bold tabular-nums">
-              {loading ? "—" : c.value}
-            </div>
+            <div className="mt-1 text-2xl font-bold tabular-nums">{loading ? "—" : c.value}</div>
           </Link>
         ))}
       </div>
 
       <div className="grid lg:grid-cols-2 gap-6">
         <section className="rounded-2xl border border-nexus-border bg-nexus-card/50 p-5">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="font-semibold">Quick actions</h2>
-          </div>
+          <h2 className="font-semibold mb-4">Modules</h2>
           <div className="grid sm:grid-cols-2 gap-3">
-            <Link href="/workspace/default/events/new">
+            <Link href="/workspace/demo/events/new">
               <Button className="w-full hover-lift">Create program</Button>
             </Link>
             <Link href="/events">
@@ -89,43 +85,72 @@ export default function DashboardPage() {
                 Public programs
               </Button>
             </Link>
-            <Link href="/workspace/default/ai">
+            <Link href="/scan">
+              <Button variant="outline" className="w-full hover-lift">
+                Gate scanner
+              </Button>
+            </Link>
+            <Link href="/workspace/demo/ai">
               <Button variant="outline" className="w-full hover-lift">
                 AI workspace
               </Button>
             </Link>
+            <Link href="/workspace/demo/communications">
+              <Button variant="outline" className="w-full hover-lift">
+                Email / communications
+              </Button>
+            </Link>
             <Link href="/settings/api-keys">
               <Button variant="outline" className="w-full hover-lift">
-                API keys
+                API keys (AI providers)
+              </Button>
+            </Link>
+            <Link href="/usage">
+              <Button variant="outline" className="w-full hover-lift">
+                Usage & PDF report
+              </Button>
+            </Link>
+            <Link href="/workspace/demo/team">
+              <Button variant="outline" className="w-full hover-lift">
+                Team / gate staff
               </Button>
             </Link>
           </div>
+          <p className="mt-4 text-[11px] text-nexus-muted leading-relaxed">
+            AI chat lives at <strong className="text-white/80">AI workspace</strong>. Without provider keys it runs in
+            demo mode and says so. Add keys under <strong className="text-white/80">API keys</strong>. Email OTP, pass
+            delivery, and usage PDFs use SMTP (Gmail app password) when configured on Vercel.
+          </p>
         </section>
 
         <section className="rounded-2xl border border-nexus-border bg-nexus-card/50 p-5">
           <div className="flex items-center justify-between mb-4">
             <h2 className="font-semibold">Recent programs</h2>
-            <Link href="/workspace/default/events" className="text-xs text-nexus-primary hover:underline">
+            <Link href="/workspace/demo/events" className="text-xs text-nexus-primary hover:underline">
               View all
             </Link>
           </div>
           {loading && <p className="text-sm text-nexus-muted animate-pulse">Loading…</p>}
           {!loading && events.length === 0 && (
             <p className="text-sm text-nexus-muted">
-              No programs yet. Create your first event to generate passes and track attendance.
+              No programs yet. Create a program, publish it, share the public registration link, then open the scanner
+              at the gate.
             </p>
           )}
           <ul className="space-y-2">
             {events.slice(0, 5).map((e) => (
               <li key={e.id}>
                 <Link
-                  href={`/workspace/default/events/${e.id}`}
+                  href={`/workspace/demo/events`}
                   className="flex items-center justify-between rounded-xl border border-nexus-border/60 bg-nexus-bg/40 px-3 py-2.5 hover:border-nexus-primary/40 transition"
                 >
                   <div>
                     <div className="text-sm font-medium">{e.name}</div>
                     <div className="text-[11px] text-nexus-muted">
-                      {e.attendees ?? 0} attendees · {e.passes ?? 0} passes
+                      {e.attendees ?? 0} attendees · {e.passes ?? 0} passes ·{" "}
+                      <Link href={`/scan/${e.id}`} className="text-violet-400">
+                        scan
+                      </Link>
                     </div>
                   </div>
                   <span
