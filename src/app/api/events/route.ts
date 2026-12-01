@@ -28,6 +28,8 @@ const createSchema = z.object({
   endsAt: z.string().optional(),
   capacity: z.number().int().min(0).optional(),
   status: z.enum(["draft", "published"]).optional(),
+  mode: z.enum(["offline", "online", "hybrid"]).optional(),
+  meetingUrl: z.string().url().optional().or(z.literal("")),
 });
 
 export async function POST(req: NextRequest) {
