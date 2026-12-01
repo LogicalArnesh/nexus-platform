@@ -6,6 +6,7 @@ const schema = z.object({
   email: z.string().email(),
   password: z.string().min(6),
   fullName: z.string().min(1).max(120),
+  dateOfBirth: z.string().optional(),
 });
 
 export async function POST(req: NextRequest) {
