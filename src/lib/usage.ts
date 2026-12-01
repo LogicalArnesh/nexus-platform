@@ -138,7 +138,7 @@ async function notifyQuota(
     const fullName = u.rows[0]?.full_name ? String(u.rows[0].full_name) : undefined;
     const snap = await getUsageSnapshot(userId);
     const base =
-      process.env.NEXT_PUBLIC_APP_URL || "https://nexusai-three-mauve.vercel.app";
+      process.env.NEXT_PUBLIC_APP_URL || "https://nexusai.vercel.app";
     const rows = snap.metrics.map((m) => ({
       label: METRIC_LABELS[m.key],
       used: fmt(m.used),
@@ -241,4 +241,80 @@ export async function consumeUsage(
     args: [amount, userId],
   });
   return { ok: true, remaining: limit - used - amount };
+}
+
+/** On-demand usage report (PDF + professional HTML/text) */
+export async function sendUsageReportEmail(userId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const db = getDb();
+    const u = await db.execute({
+      sql: "SELECT email, full_name, plan, role FROM users WHERE id = ?",
+      args: [userId],
+    });
+    const row = u.rows[0];
+    if (!row?.email) return { ok: false, error: "User email not found" };
+    const email = String(row.email);
+    const fullName = row.full_name ? String(row.full_name) : undefined;
+    const plan = (row.plan as PlanId) || "free";
+    const snap = await getUsageSnapshot(userId, String(row.role || "member"));
+    const rows = snap.metrics.map((m) => ({
+      label: METRIC_LABELS[m.key],
+      used: fmt(m.used),
+      limit: fmt(m.limit),
+      percent: snap.isUnlimited ? "\u2014" : `${m.percent}%`,
+    }));
+    let pdfBytes: Uint8Array | null = null;
+    try {
+      pdfBytes = await buildUsageReportPdf({
+        fullName,
+        email,
+        planLabel: PLAN_LIMITS[plan].label,
+        metricLabel: "Period summary",
+        used: "\u2014",
+        limit: "\u2014",
+        rows,
+      });
+    } catch (e) {
+      console.error("[usage-pdf]", e);
+    }
+    const textLines = [
+      `NEXUS usage report`,
+      `Plan: ${PLAN_LIMITS[plan].label}`,
+      fullName ? `Account: ${fullName} <${email}>` : `Account: ${email}`,
+      `Generated: ${new Date().toISOString()}`,
+      "",
+      ...rows.map((r) => `${r.label}: ${r.used} / ${r.limit} (${r.percent})`),
+      "",
+      "Open your dashboard for live limits.",
+    ];
+    const mail = await sendEmail({
+      to: email,
+      subject: `NEXUS usage report \u00b7 ${PLAN_LIMITS[plan].label}`,
+      html: quotaExceededEmailHtml({
+        fullName,
+        planLabel: PLAN_LIMITS[plan].label,
+        metricLabel: "Period summary",
+        used: 0,
+        limit: 0,
+        rows,
+        upgradeUrl: `${process.env.NEXT_PUBLIC_APP_URL || "https://nexusai.vercel.app"}/usage`,
+      }),
+      text: textLines.join("\n"),
+      attachments: pdfBytes
+        ? [
+            {
+              filename: `nexus-usage-${new Date().toISOString().slice(0, 10)}.pdf`,
+              content: pdfBytes,
+              contentType: "application/pdf",
+            },
+          ]
+        : undefined,
+    });
+    if (!mail.ok && mail.provider !== "console") {
+      return { ok: false, error: mail.error || "Email failed" };
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "Failed" };
+  }
 }
