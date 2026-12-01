@@ -11,6 +11,8 @@ import {
   Globe,
   Key,
   BarChart3,
+  Sparkles,
+  Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -19,11 +21,13 @@ const links = [
   { href: "/workspace/demo/events", label: "Events", icon: Calendar },
   { href: "/workspace/demo/passes", label: "Passes", icon: QrCode },
   { href: "/workspace/demo/ai", label: "AI Workspace", icon: Bot },
+  { href: "/chamber", label: "Oracle Chamber", icon: Sparkles },
   { href: "/settings/api-keys", label: "API keys", icon: Key },
   { href: "/usage", label: "Usage", icon: BarChart3 },
   { href: "/workspace/demo/communications", label: "Email", icon: Mail },
+  { href: "/workspace/demo/team", label: "Team", icon: Users },
   { href: "/events", label: "Public events", icon: Globe },
-  { href: "/scan/demo", label: "Scanner", icon: ScanLine },
+  { href: "/scan", label: "Scanner", icon: ScanLine },
 ];
 
 export function Sidebar() {
