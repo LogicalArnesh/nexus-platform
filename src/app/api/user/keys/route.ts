@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getUserFromSessionToken } from "@/lib/auth/service";
-import { getDb, ensureSchema } from "@/lib/db";
+import { getDb } from "@/lib/db";
 import { encryptSecret } from "@/lib/auth/secrets";
 import { generateId } from "@/lib/auth/crypto";
+import { ensureKeyTable } from "@/lib/ai/stored-keys";
 
 const PROVIDERS = [
   "xai",
@@ -24,7 +25,7 @@ const putSchema = z.object({
 export async function GET(req: NextRequest) {
   const user = await getUserFromSessionToken(req.cookies.get("nexus_session")?.value);
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  await ensureSchema();
+  await ensureKeyTable();
   const db = getDb();
   const rows = await db.execute({
     sql: `SELECT id, provider, label, created_at, last_used_at FROM user_api_keys WHERE user_id = ?`,
@@ -49,7 +50,7 @@ export async function PUT(req: NextRequest) {
   const body = putSchema.safeParse(await req.json());
   if (!body.success) return NextResponse.json({ error: "Invalid input" }, { status: 400 });
 
-  await ensureSchema();
+  await ensureKeyTable();
   const db = getDb();
   const cipher = encryptSecret(body.data.apiKey.trim());
   const id = generateId("key");
@@ -71,7 +72,7 @@ export async function DELETE(req: NextRequest) {
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const provider = req.nextUrl.searchParams.get("provider");
   if (!provider) return NextResponse.json({ error: "provider required" }, { status: 400 });
-  await ensureSchema();
+  await ensureKeyTable();
   const db = getDb();
   await db.execute({
     sql: `DELETE FROM user_api_keys WHERE user_id = ? AND provider = ?`,
