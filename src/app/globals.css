@@ -30,7 +30,6 @@ body {
   }
 }
 
-/* Custom scrollbar */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -46,8 +45,40 @@ body {
   background: #2a3a5c;
 }
 
-/* Selection */
 ::selection {
   background: rgba(139, 92, 246, 0.35);
   color: white;
+}
+
+.animate-enter {
+  animation: nexus-enter 0.45s ease-out both;
+}
+
+@keyframes nexus-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+a,
+button {
+  transition: color 0.2s ease, background-color 0.2s ease, border-color 0.2s ease,
+    box-shadow 0.25s ease, transform 0.2s ease, opacity 0.2s ease;
+}
+
+.hover-lift:hover {
+  transform: translateY(-2px);
+}
+
+.bg-radial-glow {
+  background: radial-gradient(ellipse 80% 50% at 50% -20%, rgba(124, 58, 237, 0.35), transparent);
+}
+
+.shadow-glow-sm {
+  box-shadow: 0 0 24px rgba(124, 58, 237, 0.25);
 }
