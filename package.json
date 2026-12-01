@@ -30,8 +30,7 @@
     "react-hook-form": "^7.54.2",
     "@hookform/resolvers": "^3.9.1",
     "nodemailer": "^6.9.16",
-    "@libsql/client": "^0.14.0",
-    "pdf-lib": "^1.17.1"
+    "@libsql/client": "^0.14.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
