@@ -36,6 +36,7 @@ export type EventRow = {
   created_at: string;
   mode?: string;
   meeting_url?: string | null;
+  cover_url?: string | null;
 };
 
 type AttendeeRow = {
@@ -78,16 +79,28 @@ export async function createEvent(input: {
   createdBy?: string;
   mode?: "offline" | "online" | "hybrid";
   meetingUrl?: string;
+  coverUrl?: string;
+  isPaid?: boolean;
+  priceCents?: number;
+  currency?: string;
 }) {
   const db = await ready();
   const eventId = id("evt");
+  let description = input.description || "";
+  if (input.isPaid) {
+    const price = ((input.priceCents || 0) / 100).toFixed(2);
+    const cur = input.currency || "INR";
+    description = `${description}\n\n[pricing:paid:${cur}:${price}]`.trim();
+  } else {
+    description = `${description}\n\n[pricing:free]`.trim();
+  }
   await db.execute({
-    sql: `INSERT INTO events (id, name, description, venue, starts_at, ends_at, capacity, status, created_by, mode, meeting_url)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    sql: `INSERT INTO events (id, name, description, venue, starts_at, ends_at, capacity, status, created_by, mode, meeting_url, cover_url)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       eventId,
       input.name.trim(),
-      input.description || null,
+      description || null,
       input.venue || null,
       input.startsAt || null,
       input.endsAt || null,
@@ -96,6 +109,7 @@ export async function createEvent(input: {
       input.createdBy || null,
       input.mode || "offline",
       input.meetingUrl || null,
+      input.coverUrl || null,
     ],
   });
   return getEvent(eventId);
