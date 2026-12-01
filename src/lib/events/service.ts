@@ -1,5 +1,9 @@
 import { getDb, ensureSchema } from "@/lib/db";
-import { sendPassDelivery, sendRegistrationConfirmation } from "@/lib/email";
+import {
+  sendEmail,
+  registrationConfirmationHtml,
+  passDeliveryHtml,
+} from "@/lib/email";
 import { createHash, randomBytes } from "crypto";
 
 function token() { return randomBytes(32).toString("base64url"); }
@@ -101,8 +105,25 @@ export async function registerForEvent(input: {
   const passUrl = `${base}/v/${passToken}`;
 
   try {
-    await sendRegistrationConfirmation({ to: email, attendeeName: input.fullName.trim(), eventName: event.name, eventDate: event.starts_at || undefined, venue: event.venue || undefined });
-    await sendPassDelivery({ to: email, attendeeName: input.fullName.trim(), eventName: event.name, eventDate: event.starts_at || undefined, venue: event.venue || undefined, category: input.category || "General", passUrl });
+    await sendEmail({
+      to: email,
+      subject: `Confirmed · ${event.name}`,
+      html: registrationConfirmationHtml({
+        attendeeName: input.fullName.trim(),
+        eventName: event.name,
+        eventDate: event.starts_at || undefined,
+        venue: event.venue || undefined,
+      }),
+    });
+    await sendEmail({
+      to: email,
+      subject: `Your pass · ${event.name}`,
+      html: passDeliveryHtml({
+        attendeeName: input.fullName.trim(),
+        eventName: event.name,
+        verifyUrl: passUrl,
+      }),
+    });
   } catch (e) { console.error("[register emails]", e); }
 
   return { ok: true as const, attendeeId, passId, publicId, passUrl, passToken };
@@ -150,7 +171,11 @@ export async function issuePassesForEvent(eventId: string) {
     created++;
     if (att.email) {
       try {
-        await sendPassDelivery({ to: att.email, attendeeName: att.full_name, eventName: event.name, eventDate: event.starts_at || undefined, venue: event.venue || undefined, category: att.category || "General", passUrl: `${base}/v/${passToken}` });
+        await sendEmail({
+          to: att.email,
+          subject: `Your pass · ${event.name}`,
+          html: passDeliveryHtml({ attendeeName: att.full_name, eventName: event.name, verifyUrl: `${base}/v/${passToken}` }),
+        });
       } catch { /* continue */ }
     }
   }
