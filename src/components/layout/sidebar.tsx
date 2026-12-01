@@ -1,7 +1,17 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, Calendar, QrCode, Bot, Mail, ScanLine, Globe } from "lucide-react";
+import {
+  LayoutDashboard,
+  Calendar,
+  QrCode,
+  Bot,
+  Mail,
+  ScanLine,
+  Globe,
+  Key,
+  BarChart3,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const links = [
@@ -9,6 +19,8 @@ const links = [
   { href: "/workspace/demo/events", label: "Events", icon: Calendar },
   { href: "/workspace/demo/passes", label: "Passes", icon: QrCode },
   { href: "/workspace/demo/ai", label: "AI Workspace", icon: Bot },
+  { href: "/settings/api-keys", label: "API keys", icon: Key },
+  { href: "/usage", label: "Usage", icon: BarChart3 },
   { href: "/workspace/demo/communications", label: "Email", icon: Mail },
   { href: "/events", label: "Public events", icon: Globe },
   { href: "/scan/demo", label: "Scanner", icon: ScanLine },
@@ -17,20 +29,25 @@ const links = [
 export function Sidebar() {
   const pathname = usePathname();
   return (
-    <aside className="hidden lg:flex w-60 shrink-0 flex-col border-r border-slate-800 bg-[#0d1424]/80">
+    <aside className="hidden lg:flex w-60 shrink-0 flex-col border-r border-slate-800 bg-[#0d1424]/80 backdrop-blur">
       <div className="h-14 flex items-center gap-2 px-4 border-b border-slate-800">
-        <img src="/logo.png" alt="" className="h-8 w-8 rounded-lg" />
+        <img src="/logo.png" alt="" className="h-8 w-8 rounded-lg object-cover" />
         <span className="font-bold tracking-tight">NEXUS AI</span>
       </div>
       <nav className="flex-1 p-3 space-y-1">
         {links.map((l) => {
           const active = pathname === l.href || pathname.startsWith(l.href + "/");
           return (
-            <Link key={l.href} href={l.href}
+            <Link
+              key={l.href}
+              href={l.href}
               className={cn(
                 "flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm transition-all duration-200",
-                active ? "bg-violet-600/20 text-violet-300 border border-violet-500/30" : "text-slate-400 hover:text-white hover:bg-slate-800/60"
-              )}>
+                active
+                  ? "bg-violet-600/20 text-violet-300 border border-violet-500/30"
+                  : "text-slate-400 hover:text-white hover:bg-slate-800/60 hover:translate-x-0.5"
+              )}
+            >
               <l.icon className="h-4 w-4 shrink-0" />
               {l.label}
             </Link>
