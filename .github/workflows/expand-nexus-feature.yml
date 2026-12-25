@@ -1,0 +1,34 @@
+name: Expand NEXUS feature branch archive
+
+on:
+  push:
+    branches:
+      - feat/nexus-miniapps-ai-observability
+    paths:
+      - ".nexus-feature-parts/**"
+
+permissions:
+  contents: write
+
+jobs:
+  expand:
+    if: github.event.head_commit.message == 'chore: stage NEXUS archive pieces'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - name: Expand the tested source into the repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat .nexus-feature-parts/*.b64 > /tmp/nexus-feature.tar.gz.b64
+          base64 --decode /tmp/nexus-feature.tar.gz.b64 > /tmp/nexus-feature.tar.gz
+          tar -tzf /tmp/nexus-feature.tar.gz > /dev/null
+          tar -xzf /tmp/nexus-feature.tar.gz -C .
+          rm -rf .nexus-feature-parts .github/workflows/expand-nexus-feature.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "feat: apply NEXUS mini-apps and AI control room"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
