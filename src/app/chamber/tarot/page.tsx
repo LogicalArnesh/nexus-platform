@@ -104,9 +104,9 @@ export default function TarotPage() {
                   <p className="text-[11px] uppercase tracking-wider text-violet-300">{c.position}</p>
                   <h2 className="text-lg font-semibold mt-1">
                     {c.name}
-                    {c.reversed ? " \u00b7 reversed" : ""}
+                    {c.isReversed ? " \u00b7 reversed" : ""}
                   </h2>
-                  <p className="text-sm text-slate-300 mt-2">{c.reversed ? c.reversed : c.upright}</p>
+                  <p className="text-sm text-slate-300 mt-2">{c.isReversed ? c.reversed : c.upright}</p>
                 </article>
               ))}
             </div>

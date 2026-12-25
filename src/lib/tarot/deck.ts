@@ -9,7 +9,7 @@ export type TarotCard = {
   reversed: string;
 };
 
-export type DrawnCard = TarotCard & { reversed: boolean; position: string };
+export type DrawnCard = TarotCard & { isReversed: boolean; position: string };
 
 const MAJORS: Array<[string, string, string]> = [
   ["The Fool", "A new start. You do not have the full map yet, and that is the point.", "Rushing, or refusing a start because it is not perfect."],
@@ -110,15 +110,15 @@ export function drawSpread(spread: SpreadId, question: string): { question: stri
   }
   const cards: DrawnCard[] = positions.map((position, i) => {
     const card = pool[i];
-    return { ...card, position, reversed: randomUnit() < 0.28 };
+    return { ...card, position, isReversed: randomUnit() < 0.28 };
   });
   return { question: question.trim(), cards };
 }
 
 export function readingText(draw: { question: string; cards: DrawnCard[] }): string {
   const lines = draw.cards.map((c) => {
-    const face = c.reversed ? "reversed" : "upright";
-    const line = c.reversed ? c.reversed : c.upright;
+    const face = c.isReversed ? "reversed" : "upright";
+    const line = c.isReversed ? c.reversed : c.upright;
     return `${c.position}: ${c.name} (${face}). ${line}`;
   });
   const q = draw.question ? `Question: ${draw.question}\n` : "";

@@ -2,86 +2,28 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --background: #070b14;
-  --foreground: #f1f5f9;
-}
-
-html {
-  scroll-behavior: smooth;
-  background: #070b14;
-}
-
+:root { --background: #06100f; --foreground: #e9f6f3; --nexus-mint: #34d399; --nexus-cyan: #22d3ee; }
+html { scroll-behavior: smooth; background: #06100f; }
 body {
-  color: var(--foreground);
-  background: transparent;
-  font-family: var(--font-inter), system-ui, sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  min-height: 100vh;
+  color: var(--foreground); background: transparent; font-family: var(--font-inter), system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; min-height: 100vh;
 }
-
 @layer utilities {
-  .text-balance {
-    text-wrap: balance;
-  }
-  .glass {
-    @apply bg-nexus-card/60 backdrop-blur-xl border border-nexus-border/60;
-  }
-  .glow-text {
-    text-shadow: 0 0 40px rgba(139, 92, 246, 0.5);
-  }
+  .text-balance { text-wrap: balance; }
+  .glass { @apply bg-nexus-card/60 backdrop-blur-xl border border-nexus-border/60; }
+  .glow-text { text-shadow: 0 0 38px rgba(52, 211, 153, 0.34); }
 }
-
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-::-webkit-scrollbar-track {
-  background: #0d1424;
-}
-::-webkit-scrollbar-thumb {
-  background: #1e2a45;
-  border-radius: 4px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #2a3a5c;
-}
-
-::selection {
-  background: rgba(139, 92, 246, 0.35);
-  color: white;
-}
-
-.animate-enter {
-  animation: nexus-enter 0.45s ease-out both;
-}
-
-@keyframes nexus-enter {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-a,
-button {
-  transition: color 0.2s ease, background-color 0.2s ease, border-color 0.2s ease,
-    box-shadow 0.25s ease, transform 0.2s ease, opacity 0.2s ease;
-}
-
-.hover-lift:hover {
-  transform: translateY(-2px);
-}
-
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: #0b1917; }
+::-webkit-scrollbar-thumb { background: #1d3b38; border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #285750; }
+::selection { background: rgba(34, 211, 238, 0.28); color: white; }
+.animate-enter { animation: nexus-enter 0.45s ease-out both; }
+@keyframes nexus-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+a, button { transition: color 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.25s ease, transform 0.2s ease, opacity 0.2s ease; }
+.hover-lift:hover { transform: translateY(-2px); }
 .bg-radial-glow {
-  background: radial-gradient(ellipse 80% 50% at 50% -20%, rgba(124, 58, 237, 0.35), transparent);
+  background: radial-gradient(ellipse 80% 50% at 50% -20%, rgba(34, 211, 238, 0.18), transparent),
+    radial-gradient(ellipse 60% 42% at 10% 0%, rgba(52, 211, 153, 0.16), transparent);
 }
-
-.shadow-glow-sm {
-  box-shadow: 0 0 24px rgba(124, 58, 237, 0.25);
-}
+.shadow-glow-sm { box-shadow: 0 0 24px rgba(52, 211, 153, 0.16); }
