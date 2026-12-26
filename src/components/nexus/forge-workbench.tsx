@@ -268,13 +268,13 @@ export function ForgeWorkbench() {
   async function generateReflection() {
     setBusy("ai"); setError(""); setReflection(""); setNotice("");
     try {
-      const context = entries.slice(0, 30).map((entry) => {
+      const context = entries.slice(0, 20).map((entry) => {
         const details = entry.payload.providerDetails as Record<string, unknown> | undefined;
-        const exercises = Array.isArray(details?.exercises) ? (details.exercises as any[]).slice(0, 10).map((exercise) => ({
+        const exercises = Array.isArray(details?.exercises) ? (details.exercises as any[]).slice(0, 8).map((exercise) => ({
           name: String(exercise.name || "Exercise"),
           bodyParts: Array.isArray(exercise.bodyParts) ? exercise.bodyParts : [],
           targetMuscles: Array.isArray(exercise.targetMuscles) ? exercise.targetMuscles : [],
-          sets: (Array.isArray(exercise.sets) ? exercise.sets : []).slice(0, 12).map((set: any) => ({
+          sets: (Array.isArray(exercise.sets) ? exercise.sets : []).slice(0, 8).map((set: any) => ({
             weight: set.weight ?? null, reps: set.reps ?? null, rir: set.rir ?? null,
             completed: set.completed ?? null,
           })),
@@ -463,9 +463,9 @@ export function ForgeWorkbench() {
             <p className="mt-4 max-w-2xl text-xs leading-5 text-slate-400">These are averages of your own check-ins, not a medical or recovery score. Use them as journal context, not as a rule for whether you should exercise.</p>
           </article>
           <article className={panel}>
-            <div className="flex items-center justify-between gap-2"><h2 className="font-semibold text-white">NEXUS AI reflection</h2><Sparkles className="h-4 w-4 text-cyan-200" /></div>
-            <p className="mt-2 text-xs leading-5 text-slate-400">NEXUS AI can summarize patterns in your recent logs. Your entries are sent to the configured AI provider only when you press the button.</p>
-            <button className={primary + " mt-4"} onClick={() => void generateReflection()} disabled={busy !== "" || entries.length === 0}><Sparkles className="h-4 w-4" />{busy === "ai" ? "Generating…" : "Generate reflection"}</button>
+            <div className="flex items-center justify-between gap-2"><h2 className="font-semibold text-white">NEXUS AI training insights</h2><Sparkles className="h-4 w-4 text-cyan-200" /></div>
+            <p className="mt-2 text-xs leading-5 text-slate-400">Analyses Lyfta exercise records, tagged muscle groups, training consistency and your own check-ins. It cannot measure injury healing or clear you to increase a weight. Your entries are sent to the configured AI provider only when you press the button.</p>
+            <button className={primary + " mt-4"} onClick={() => void generateReflection()} disabled={busy !== "" || entries.length === 0}><Sparkles className="h-4 w-4" />{busy === "ai" ? "Analysing…" : "Analyse training logs"}</button>
             {reflection && <div className="mt-4 max-h-72 overflow-auto whitespace-pre-wrap rounded-xl border border-slate-700 bg-slate-950/70 p-3 text-xs leading-5 text-slate-300">{reflection}</div>}
           </article>
         </section>
@@ -511,7 +511,7 @@ export function ForgeWorkbench() {
         <article className={panel}><h2 className="mb-4 font-semibold text-white">Logged sessions per week</h2><div className="h-72"><ResponsiveContainer width="100%" height="100%"><LineChart data={weeklyChart}><CartesianGrid stroke="#1e293b" strokeDasharray="3 3" vertical={false} /><XAxis dataKey="week" stroke="#64748b" /><YAxis allowDecimals={false} stroke="#64748b" /><Tooltip contentStyle={{ background: "#0b1220", border: "1px solid #334155", borderRadius: 12 }} /><Line dataKey="sessions" name="Sessions" stroke="#22d3ee" strokeWidth={2.5} dot={{ r: 3 }} /></LineChart></ResponsiveContainer></div></article>
         <article className={panel + " xl:col-span-2"}><h2 className="mb-3 font-semibold text-white">Journal totals</h2><div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{[{ label: "Activities", value: workouts.length }, { label: "Rest entries", value: rests.length }, { label: "Logged minutes", value: workouts.reduce((sum, item) => sum + item.payload.durationMinutes, 0) }, { label: "Total entries", value: entries.length }].map((item) => <div key={item.label} className="rounded-xl border border-slate-800 bg-slate-950/50 p-3"><p className="text-[10px] uppercase tracking-wider text-slate-500">{item.label}</p><p className="mt-1 text-2xl font-semibold text-white">{item.value}</p></div>)}</div></article>
         <article className={panel + " xl:col-span-2"}>
-          <div className="mb-4"><h2 className="font-semibold text-white">Lyfta body-part and muscle exposure</h2><p className="mt-1 text-xs leading-5 text-slate-500">Counts target-muscle/body-area tags, recorded sessions and sets from Lyfta. This is training history, not an injury-healing or recovery percentage.</p></div>
+          <div className="mb-4"><h2 className="font-semibold text-white">Lyfta body-part and muscle exposure</h2><p className="mt-1 text-xs leading-5 text-slate-500">Counts Lyfta-tagged body areas and target muscles, with recorded sessions, sets and last-trained dates. It shows training exposure only—not how much tissue has healed.</p></div>
           {muscleExposure.length ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{muscleExposure.map((item) => <div key={item.name} className="rounded-xl border border-slate-800 bg-slate-950/50 p-3"><p className="font-medium text-slate-100">{item.name}</p><div className="mt-2 flex gap-4 text-xs text-slate-400"><span>{item.sessions} sessions</span><span>{item.sets} sets logged</span></div><p className="mt-1 text-[10px] text-slate-500">Last trained: {prettyDate(item.lastDate)}</p>{item.exercises.length > 0 && <p className="mt-2 text-[10px] text-slate-500">{item.exercises.join(" · ")}</p>}</div>)}</div> : <p className="rounded-xl border border-slate-800 bg-slate-950/40 p-4 text-sm text-slate-400">No Lyfta muscle tags are available yet. Sync Lyfta workout history; areas appear when Lyfta provides exercise metadata.</p>}
         </article>
       </section>}
