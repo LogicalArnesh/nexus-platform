@@ -22,7 +22,7 @@ export default function DemoCommunicationsPage() {
       });
       const data = await res.json();
       if (!res.ok) setErr(data.error || "Send failed");
-      else setMsg("Test email queued / sent.");
+      else setMsg(data.message || ("Email accepted by " + (data.provider || "mail provider") + "."));
     } catch {
       setErr("Network error");
     } finally {
@@ -42,6 +42,8 @@ export default function DemoCommunicationsPage() {
         </div>
         <div className="rounded-2xl border border-nexus-border bg-nexus-card/50 p-5 space-y-3">
           <input
+            type="email"
+            required
             value={to}
             onChange={(e) => setTo(e.target.value)}
             placeholder="you@email.com"
