@@ -167,9 +167,9 @@ export async function takeDownload(transferId: string) {
 export async function revokeTransfer(transferId: string, manageSecret: string) {
   await ensureTransferSchema();
   const db = getDb();
-  const r = await db.execute({ sql: "SELECT manager_hash FROM dropbox_transfers WHERE id=?", args: [transferId] });
+  const r = await db.execute({ sql: "SELECT manage_hash FROM dropbox_transfers WHERE id=?", args: [transferId] });
   const row = r.rows[0];
-  if (!row || !checkSecret(String(row.manager_hash), "manage", manageSecret, transferId)) throw new TransferError("Management code is not correct.", 401);
+  if (!row || !checkSecret(String(row.manage_hash), "manage", manageSecret, transferId)) throw new TransferError("Management code is not correct.", 401);
   await db.execute({ sql: "UPDATE dropbox_transfers SET status='revoked',revoked_at=datetime('now') WHERE id=?", args: [transferId] });
   await db.execute({ sql: "UPDATE dropbox_sessions SET revoked_at=datetime('now') WHERE transfer_id=? AND revoked_at IS NULL", args: [transferId] });
   await event(transferId, "transfer_revoked");
@@ -182,9 +182,9 @@ export async function recordViewerEvent(transferId: string, action: string, file
 }
 export async function transferEvents(transferId: string, manageSecret: string) {
   const db = getDb();
-  const r = await db.execute({ sql: "SELECT manager_hash FROM dropbox_transfers WHERE id=?", args: [transferId] });
+  const r = await db.execute({ sql: "SELECT manage_hash FROM dropbox_transfers WHERE id=?", args: [transferId] });
   const row = r.rows[0];
-  if (!row || !checkSecret(String(row.manager_hash), "manage", manageSecret, transferId)) throw new TransferError("Management code is not correct.", 401);
+  if (!row || !checkSecret(String(row.manage_hash), "manage", manageSecret, transferId)) throw new TransferError("Management code is not correct.", 401);
   const result = await db.execute({ sql: "SELECT action,file_id,created_at FROM dropbox_events WHERE transfer_id=? ORDER BY created_at DESC LIMIT 60", args: [transferId] });
   return result.rows;
 }
