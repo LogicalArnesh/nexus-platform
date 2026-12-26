@@ -44,6 +44,14 @@ async function ensureEventColumns() {
   }
 }
 
+function appBaseUrl() {
+  const host = process.env.VERCEL_PROJECT_PRODUCTION_URL ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    "nexusai-three-mauve.vercel.app";
+  const base = host.startsWith("http") ? host : `https://${host}`;
+  return base.replace(/\/+$/, "");
+}
+
 async function ready() {
   await ensureSchema();
   if (!eventSchemaPromise) {
@@ -227,8 +235,7 @@ export async function registerForEvent(input: {
     args: [passId, input.eventId, attendeeId, publicId, hash(passToken), input.category || "General"],
   });
 
-  const base = process.env.NEXT_PUBLIC_APP_URL || "https://nexusai.vercel.app";
-  const passUrl = `${base}/v/${passToken}`;
+  const passUrl = `${appBaseUrl()}/v/${passToken}`;
 
   try {
     await sendEmail({
@@ -274,7 +281,7 @@ export async function issuePassesForEvent(eventId: string) {
   const event = await getEvent(eventId);
   if (!event) return { ok: false as const, error: "Event not found" };
   let created = 0;
-  const base = process.env.NEXT_PUBLIC_APP_URL || "https://nexusai.vercel.app";
+  const base = appBaseUrl();
   for (const att of attendees) {
     const existing = await db.execute({
       sql: "SELECT id FROM passes WHERE attendee_id = ?",

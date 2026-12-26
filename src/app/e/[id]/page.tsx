@@ -27,7 +27,7 @@ export default function PublicEventPage() {
   const [form, setForm] = useState({ fullName: "", email: "", phone: "" });
 
   useEffect(() => {
-    fetch(`/api/events/${id}`)
+    fetch(`/api/public/events/${id}`)
       .then((r) => r.json())
       .then((d) => {
         if (d.event) {

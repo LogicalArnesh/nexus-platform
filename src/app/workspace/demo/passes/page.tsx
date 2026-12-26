@@ -6,7 +6,7 @@ import { Ticket } from "lucide-react";
 
 type PassRow = {
   id: string;
-  token?: string;
+  public_id?: string;
   attendee_name?: string;
   attendee_email?: string;
   status?: string;
@@ -75,11 +75,7 @@ export default function DemoPassesPage() {
                 </p>
               </div>
               <span className="text-[10px] uppercase text-nexus-muted">{p.status || "issued"}</span>
-              {p.token && (
-                <Link href={`/v/${p.token}`} className="text-xs text-violet-400">
-                  Open
-                </Link>
-              )}
+              <span className="font-mono text-[10px] text-slate-500">{p.public_id || p.id}</span>
             </div>
           ))}
           {!loading && !error && passes.length === 0 && (
