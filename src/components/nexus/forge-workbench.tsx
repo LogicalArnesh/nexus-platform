@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { Activity, BarChart3, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Download, Dumbbell, ExternalLink, FileUp, HeartPulse, Loader2, Mail, Plus, RefreshCw, Sparkles, Trash2, Unplug } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
@@ -42,6 +43,16 @@ function numberInRange(value: string, min: number, max: number) {
 }
 function prettyDate(value: string) {
   return dateFromKey(value).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+function isLyftaImageUrl(value: unknown): value is string {
+  if (typeof value !== "string" || !value) return false;
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase();
+    return url.protocol === "https:" && ["apilyfta.com", "cdnlyfta.com"].some((domain) => host === domain || host.endsWith("." + domain));
+  } catch {
+    return false;
+  }
 }
 
 export function ForgeWorkbench() {
@@ -163,8 +174,30 @@ export function ForgeWorkbench() {
     }
     return Array.from(groups.entries()).map(([name, item]) => ({
       name, sessions: item.sessions.size, sets: item.sets, lastDate: item.lastDate,
+      daysSinceLastLogged: Math.max(0, Math.floor((dateFromKey(today).getTime() - dateFromKey(item.lastDate).getTime()) / 86400000)),
       exercises: Array.from(item.exercises).slice(0, 4),
     })).sort((a, b) => b.sessions - a.sessions || b.sets - a.sets || a.name.localeCompare(b.name));
+  }, [entries, today]);
+
+  const lyftaExerciseCards = useMemo(() => {
+    const map = new Map<string, { name: string; imageUrl: string | null; bodyParts: string[]; targetMuscles: string[]; lastDate: string; sessions: Set<string> }>();
+    for (const entry of entries) {
+      if (entry.payload.provider !== "lyfta") continue;
+      const details = entry.payload.providerDetails as Record<string, unknown> | undefined;
+      const exercises = Array.isArray(details?.exercises) ? details.exercises as any[] : [];
+      for (const exercise of exercises) {
+        const name = String(exercise.name || "Exercise");
+        const key = String(exercise.exerciseId || name).toLowerCase();
+        const existing = map.get(key) || { name, imageUrl: null, bodyParts: [], targetMuscles: [], lastDate: "", sessions: new Set<string>() };
+        if (isLyftaImageUrl(exercise.imageUrl)) existing.imageUrl = exercise.imageUrl;
+        if (Array.isArray(exercise.bodyParts) && exercise.bodyParts.length) existing.bodyParts = exercise.bodyParts;
+        if (Array.isArray(exercise.targetMuscles) && exercise.targetMuscles.length) existing.targetMuscles = exercise.targetMuscles;
+        existing.lastDate = existing.lastDate > entry.payload.date ? existing.lastDate : entry.payload.date;
+        existing.sessions.add(entry.id);
+        map.set(key, existing);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.lastDate.localeCompare(a.lastDate)).slice(0, 12);
   }, [entries]);
   const dailyChart = useMemo(() => Array.from({ length: 14 }, (_, index) => {
     const date = new Date(); date.setDate(date.getDate() - (13 - index));
@@ -268,13 +301,13 @@ export function ForgeWorkbench() {
   async function generateReflection() {
     setBusy("ai"); setError(""); setReflection(""); setNotice("");
     try {
-      const context = entries.slice(0, 20).map((entry) => {
+      let context = entries.slice(0, 12).map((entry) => {
         const details = entry.payload.providerDetails as Record<string, unknown> | undefined;
-        const exercises = Array.isArray(details?.exercises) ? (details.exercises as any[]).slice(0, 8).map((exercise) => ({
-          name: String(exercise.name || "Exercise"),
-          bodyParts: Array.isArray(exercise.bodyParts) ? exercise.bodyParts : [],
-          targetMuscles: Array.isArray(exercise.targetMuscles) ? exercise.targetMuscles : [],
-          sets: (Array.isArray(exercise.sets) ? exercise.sets : []).slice(0, 8).map((set: any) => ({
+        const exercises = Array.isArray(details?.exercises) ? (details.exercises as any[]).slice(0, 5).map((exercise) => ({
+          name: String(exercise.name || "Exercise").slice(0, 80),
+          bodyParts: Array.isArray(exercise.bodyParts) ? exercise.bodyParts.slice(0, 8) : [],
+          targetMuscles: Array.isArray(exercise.targetMuscles) ? exercise.targetMuscles.slice(0, 8) : [],
+          sets: (Array.isArray(exercise.sets) ? exercise.sets : []).slice(0, 5).map((set: any) => ({
             weight: set.weight ?? null, reps: set.reps ?? null, rir: set.rir ?? null,
             completed: set.completed ?? null,
           })),
@@ -283,16 +316,19 @@ export function ForgeWorkbench() {
           date: entry.payload.date, type: entry.payload.type, category: entry.payload.category,
           provider: entry.payload.provider || "manual", durationMinutes: entry.payload.durationMinutes,
           sleepQuality: entry.payload.sleepQuality, energy: entry.payload.energy,
-          notes: entry.payload.notes, exercises,
+          notes: String(entry.payload.notes || "").slice(0, 240), exercises,
         };
       });
-      if (!context.length) throw new Error("Log a few activities first.");
+      if (!context.length) throw new Error("Sync Lyfta history or log an activity first.");
+      // The AI endpoint caps messages at 20,000 characters. Keep a safe margin.
+      while (context.length > 1 && JSON.stringify(context).length > 14_000) context = context.slice(0, -1);
+      const contextJson = JSON.stringify(context);
       const response = await fetch("/api/ai/chat", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           provider: "auto", agentId: "researcher", useCase: "Forge activity journal reflection",
           messages: [{ role: "user", content:
-            "Act as a cautious activity-log analyst, not a medical professional or personal trainer. Use only the supplied records. Report: (1) activity consistency and rest-day pattern; (2) Lyfta body-part and target-muscle exposure, using only the provided metadata and counting recorded sessions/sets; (3) exercise performance trends only where the same exercise and comparable units have enough records. Never describe training exposure as healing, recovery, tissue repair, or a percent healed. State clearly that Lyfta workouts cannot measure how much an injury or body part has healed. Do not diagnose, estimate injury healing, assign a medical readiness score, prescribe a workout or training schedule, recommend adding weight/sets/reps, or tell the user to train through pain. If asked whether to increase weight, say the app cannot safely clear a load increase; keep to the existing age-appropriate plan and ask a qualified coach or trusted adult to review technique and progression first. If notes mention pain, illness, dizziness, or unusual fatigue, advise pausing the affected activity and speaking with a trusted adult and qualified health professional. Do not discuss body appearance, calories, or weight loss. Keep the answer calm, specific, and non-judgmental. Label missing data. Data: " + JSON.stringify(context)
+            "Act as a cautious activity-log analyst, not a medical professional or personal trainer. Use only the supplied records. Report activity consistency, rest-day entries, Lyfta exercise imagery availability, body-part/target-muscle exposure, and exercise-history trends only when the same exercise and comparable units have enough records. Distinguish recorded training from biological recovery: Lyfta's documented API provides workouts, sets, exercise images, body-part and target-muscle tags, and best-set progress, but no validated injury-healing or muscle-recovery status. Never estimate healing percentage, diagnose, assign medical readiness, prescribe workouts or training intensity, recommend adding weight/sets/reps, or tell the user to train through pain. Do not discuss body appearance, calories, or weight loss. If asked about changing load or exercising around pain, explain that the app cannot clear a load increase and suggest review with a qualified coach or trusted adult; symptoms or injury warrant healthcare guidance. Keep the answer calm and specific. Label missing data. Data: " + contextJson
           }],
         }),
       });
