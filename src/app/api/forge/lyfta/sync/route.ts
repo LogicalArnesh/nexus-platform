@@ -125,6 +125,45 @@ export async function POST(request: NextRequest) {
     }
 
     const workouts = Array.isArray(data.workouts) ? data.workouts : [];
+
+    // Lyfta exposes best-set progress per performed exercise. Fetch a small bounded
+    // set per page to stay comfortably within Lyfta's documented rate limit.
+    const exerciseIds = Array.from(new Set(workouts.flatMap((workout: any) =>
+      Array.isArray(workout?.exercises)
+        ? workout.exercises.map((exercise: any) => exercise?.exercise_id).filter((id: unknown) => id != null).map(String)
+        : []
+    ))).slice(0, 8);
+    const progressIndex = new Map<string, Array<Record<string, unknown>>>();
+    await Promise.all(exerciseIds.map(async (exerciseId) => {
+      try {
+        const progressUrl = new URL("https://my.lyfta.app/api/v1/exercises/progress");
+        progressUrl.searchParams.set("duration", "365");
+        progressUrl.searchParams.set("exercise_id", exerciseId);
+        const progressResponse = await fetch(progressUrl, {
+          headers: { Authorization: "Bearer " + apiKey, Accept: "application/json" },
+          cache: "no-store",
+          signal: AbortSignal.timeout(10000),
+        });
+        if (!progressResponse.ok) return;
+        const progressBody = await progressResponse.json().catch(() => ({}));
+        if (progressBody?.status !== true || !Array.isArray(progressBody.data)) return;
+        const points = progressBody.data.slice(0, 100).flatMap((point: any) => {
+          const date = String(point?.date || "").slice(0, 10);
+          if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) return [];
+          return [{
+            date,
+            bestWeight: positiveNumber(point.best_weight) ?? null,
+            bestReps: positiveNumber(point.best_reps) ?? null,
+            bestVolume: positiveNumber(point.best_volume) ?? null,
+            estimatedRm: positiveNumber(point.estimated_rm) ?? null,
+          }];
+        });
+        progressIndex.set(exerciseId, points);
+      } catch (progressError) {
+        console.warn("[api/forge/lyfta/sync] Exercise progress unavailable for " + exerciseId, progressError);
+      }
+    }));
+
     const items = workouts.flatMap((workout: any) => {
       if (workout?.id == null) return [];
       const exerciseDetails = Array.isArray(workout.exercises) ? workout.exercises.slice(0, 40).map((exercise: any) => {
@@ -134,6 +173,8 @@ export async function POST(request: NextRequest) {
           name: String(exercise.excercise_name || exercise.exercise_name || catalog?.name || "Exercise").slice(0, 120),
           exerciseType: String(exercise.exercise_type || catalog?.exercise_type || ""),
           imageUrl: safeLyftaImage(exercise.exercise_image || catalog?.image_name),
+          progress: exercise.exercise_id == null ? [] : (progressIndex.get(String(exercise.exercise_id)) || []),
+          progressWeightUnit: String(catalog?.weight_unit || workout.weight_unit || ""),
           bodyParts: mappedNames(catalog?.body_part_id, BODY_PARTS),
           targetMuscles: mappedNames(catalog?.Target_muscles_id, MUSCLES),
           synergistMuscles: mappedNames(catalog?.Synergist_muscles_id, MUSCLES),
