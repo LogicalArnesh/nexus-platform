@@ -128,9 +128,9 @@ export async function POST(request: NextRequest) {
 
     // Lyfta exposes best-set progress per performed exercise. Fetch a small bounded
     // set per page to stay comfortably within Lyfta's documented rate limit.
-    const exerciseIds = Array.from(new Set(workouts.flatMap((workout: any) =>
+    const exerciseIds: string[] = Array.from(new Set<string>(workouts.flatMap((workout: any): string[] =>
       Array.isArray(workout?.exercises)
-        ? workout.exercises.map((exercise: any) => exercise?.exercise_id).filter((id: unknown) => id != null).map(String)
+        ? workout.exercises.flatMap((exercise: any): string[] => exercise?.exercise_id == null ? [] : [String(exercise.exercise_id)])
         : []
     ))).slice(0, 8);
     const progressIndex = new Map<string, Array<Record<string, unknown>>>();
