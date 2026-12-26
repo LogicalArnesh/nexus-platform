@@ -68,7 +68,7 @@ export async function getForgeConnection(userId: string, provider: ForgeProvider
     sql: "SELECT user_id, provider, access_token_cipher, refresh_token_cipher, expires_at, external_user_id, display_name, scopes FROM forge_connections WHERE user_id = ? AND provider = ? LIMIT 1",
     args: [userId, provider],
   });
-  return result.rows[0] as ConnectionRow | undefined;
+  return result.rows[0] as unknown as ConnectionRow | undefined;
 }
 
 export async function saveForgeConnection(input: {
