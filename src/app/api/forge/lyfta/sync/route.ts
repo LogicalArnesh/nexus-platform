@@ -57,6 +57,17 @@ function idList(value: unknown): string[] {
 function mappedNames(value: unknown, dictionary: Record<string, string>): string[] {
   return idList(value).map((id) => dictionary[id]).filter((name): name is string => Boolean(name));
 }
+function safeLyftaImage(value: unknown): string | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase();
+    const allowed = ["apilyfta.com", "cdnlyfta.com"].some((domain) => host === domain || host.endsWith("." + domain));
+    return url.protocol === "https:" && allowed ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -85,26 +96,32 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: message }, { status });
     }
 
-    // Lyfta's performed-exercises endpoint provides body-part and target-muscle IDs.
-    // If metadata is temporarily unavailable, keep importing the workouts without labels.
+    // Fetch Lyfta's performed-exercise catalog once at the start of a sync.
+    // Workout records themselves also contain exercise_image, so thumbnails still
+    // import on later pages even when this catalog lookup is unavailable.
     const exerciseIndex = new Map<string, any>();
-    try {
-      const catalogUrl = new URL("https://my.lyfta.app/api/v1/exercises");
-      catalogUrl.searchParams.set("limit", "100");
-      catalogUrl.searchParams.set("page", "1");
-      const catalogResponse = await fetch(catalogUrl, {
-        headers: { Authorization: "Bearer " + apiKey, Accept: "application/json" },
-        cache: "no-store",
-        signal: AbortSignal.timeout(12000),
-      });
-      if (catalogResponse.ok) {
-        const catalog = await catalogResponse.json().catch(() => ({}));
-        for (const exercise of Array.isArray(catalog?.exercises) ? catalog.exercises : []) {
-          if (exercise?.id != null) exerciseIndex.set(String(exercise.id), exercise);
+    if (parsed.data.page === 1) {
+      try {
+        for (let catalogPage = 1; catalogPage <= 5; catalogPage += 1) {
+          const catalogUrl = new URL("https://my.lyfta.app/api/v1/exercises");
+          catalogUrl.searchParams.set("limit", "100");
+          catalogUrl.searchParams.set("page", String(catalogPage));
+          const catalogResponse = await fetch(catalogUrl, {
+            headers: { Authorization: "Bearer " + apiKey, Accept: "application/json" },
+            cache: "no-store",
+            signal: AbortSignal.timeout(12000),
+          });
+          if (!catalogResponse.ok) break;
+          const catalog = await catalogResponse.json().catch(() => ({}));
+          const exercises = Array.isArray(catalog?.exercises) ? catalog.exercises : [];
+          for (const exercise of exercises) {
+            if (exercise?.id != null) exerciseIndex.set(String(exercise.id), exercise);
+          }
+          if (exercises.length < 100 || (Number(catalog.total_pages) > 0 && catalogPage >= Number(catalog.total_pages))) break;
         }
+      } catch (catalogError) {
+        console.warn("[api/forge/lyfta/sync] Exercise metadata unavailable; importing workout images and records without muscle tags.", catalogError);
       }
-    } catch (catalogError) {
-      console.warn("[api/forge/lyfta/sync] Exercise metadata unavailable; importing workout records without muscle tags.", catalogError);
     }
 
     const workouts = Array.isArray(data.workouts) ? data.workouts : [];
@@ -116,6 +133,7 @@ export async function POST(request: NextRequest) {
           exerciseId: exercise.exercise_id == null ? null : String(exercise.exercise_id),
           name: String(exercise.excercise_name || exercise.exercise_name || catalog?.name || "Exercise").slice(0, 120),
           exerciseType: String(exercise.exercise_type || catalog?.exercise_type || ""),
+          imageUrl: safeLyftaImage(exercise.exercise_image || catalog?.image_name),
           bodyParts: mappedNames(catalog?.body_part_id, BODY_PARTS),
           targetMuscles: mappedNames(catalog?.Target_muscles_id, MUSCLES),
           synergistMuscles: mappedNames(catalog?.Synergist_muscles_id, MUSCLES),
@@ -168,7 +186,7 @@ export async function POST(request: NextRequest) {
       hasMore: parsed.data.page < totalPages,
       nextPage,
       received: workouts.length,
-      imported: result.imported, skipped: result.skipped,
+      imported: result.imported, skipped: result.skipped, updated: result.updated,
       totalRecords: Number(data.total_records || 0),
       taggedExercises: exerciseIndex.size,
     }, { headers: { "Cache-Control": "no-store, private" } });
