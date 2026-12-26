@@ -121,9 +121,14 @@ function normalizeGeminiModel(value: string) {
 async function callGemini(apiKey: string, model: string, system: string, messages: Msg[]): Promise<AiResult> {
   // Interactions API stateless history: user_input and model_output steps.
   // No conversation state is persisted by Google for this request.
-  const input = messages.filter((item) => item.role !== "system").map((item) => item.role === "assistant"
-    ? { type: "model_output", content: [{ type: "text", text: item.content }] }
-    : { type: "user_input", content: item.content });
+  // This router receives role/content chat messages, not raw Interactions API steps.
+  // Flatten the transcript into one user_input instead of fabricating model_output
+  // steps: Gemini requires exact model-generated steps when continuing stateless history.
+  const transcript = messages
+    .filter((item) => item.role !== "system")
+    .map((item) => (item.role === "assistant" ? "Assistant:" : "User:") + "\\n" + item.content)
+    .join("\\n\\n");
+  const input = [{ type: "user_input", content: transcript }];
   const res = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
     method: "POST",
     headers: {
