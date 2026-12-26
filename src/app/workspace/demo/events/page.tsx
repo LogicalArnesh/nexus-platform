@@ -6,10 +6,11 @@ import { Calendar, MapPin, Users, Plus, Ticket } from "lucide-react";
 
 type EventRow = {
   id: string;
-  title: string;
+  name: string;
+  venue?: string | null;
   mode?: string;
-  location?: string;
-  starts_at?: string;
+  status?: string;
+  starts_at?: string | null;
   capacity?: number;
 };
 
@@ -75,7 +76,7 @@ export default function DemoEventsPage() {
               className="rounded-2xl border border-nexus-border bg-nexus-card/50 p-4 hover:border-violet-500/40 transition-colors"
             >
               <div className="flex justify-between gap-2">
-                <h2 className="font-semibold">{ev.title}</h2>
+                <h2 className="font-semibold">{ev.name}</h2>
                 <span className="text-[10px] uppercase tracking-wide text-violet-300">
                   {ev.mode || "offline"}
                 </span>
@@ -86,9 +87,9 @@ export default function DemoEventsPage() {
                     <Calendar className="h-3 w-3" /> {String(ev.starts_at).slice(0, 16)}
                   </span>
                 )}
-                {ev.location && (
+                {ev.venue && (
                   <span className="flex items-center gap-1">
-                    <MapPin className="h-3 w-3" /> {ev.location}
+                    <MapPin className="h-3 w-3" /> {ev.venue}
                   </span>
                 )}
                 {ev.capacity != null && (
@@ -98,6 +99,9 @@ export default function DemoEventsPage() {
                 )}
               </div>
               <div className="mt-3 flex gap-2">
+                <Link href={`/workspace/demo/events/${ev.id}`}>
+                  <Button size="sm">Manage</Button>
+                </Link>
                 <Link href={`/scan/${ev.id}`}>
                   <Button size="sm" variant="outline">
                     <Ticket className="h-3 w-3 mr-1" /> Scanner

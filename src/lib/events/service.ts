@@ -19,8 +19,40 @@ function id(p = "evt") {
   return `${p}_${randomBytes(10).toString("hex")}`;
 }
 
+let eventSchemaPromise: Promise<void> | null = null;
+
+async function ensureEventColumns() {
+  const db = getDb();
+  const result = await db.execute("PRAGMA table_info(events)");
+  const existing = new Set(result.rows.map((row) => String(row.name)));
+  const additions: Array<[string, string]> = [
+    ["org_id", "ALTER TABLE events ADD COLUMN org_id TEXT"],
+    ["mode", "ALTER TABLE events ADD COLUMN mode TEXT NOT NULL DEFAULT 'offline'"],
+    ["meeting_url", "ALTER TABLE events ADD COLUMN meeting_url TEXT"],
+    ["starts_at", "ALTER TABLE events ADD COLUMN starts_at TEXT"],
+    ["ends_at", "ALTER TABLE events ADD COLUMN ends_at TEXT"],
+    ["capacity", "ALTER TABLE events ADD COLUMN capacity INTEGER DEFAULT 0"],
+    ["cover_url", "ALTER TABLE events ADD COLUMN cover_url TEXT"],
+    ["created_by", "ALTER TABLE events ADD COLUMN created_by TEXT"],
+    ["updated_at", "ALTER TABLE events ADD COLUMN updated_at TEXT DEFAULT '1970-01-01 00:00:00'"],
+  ];
+  for (const [column, sql] of additions) {
+    if (!existing.has(column)) {
+      await db.execute(sql);
+      existing.add(column);
+    }
+  }
+}
+
 async function ready() {
   await ensureSchema();
+  if (!eventSchemaPromise) {
+    eventSchemaPromise = ensureEventColumns().catch((error) => {
+      eventSchemaPromise = null;
+      throw error;
+    });
+  }
+  await eventSchemaPromise;
   return getDb();
 }
 
