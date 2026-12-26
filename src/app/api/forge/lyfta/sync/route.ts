@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getUserFromSessionToken } from "@/lib/auth/service";
-import { importForgeProviderActivities, loadLyftaApiKey } from "@/lib/forge/integrations";
+import { importForgeProviderActivities, loadLyftaApiKey, loadLyftaExerciseCatalog, saveLyftaExerciseCatalog } from "@/lib/forge/integrations";
 
 const requestSchema = z.object({ page: z.number().int().min(1).max(100).default(1) });
 
@@ -57,6 +57,17 @@ function idList(value: unknown): string[] {
 function mappedNames(value: unknown, dictionary: Record<string, string>): string[] {
   return idList(value).map((id) => dictionary[id]).filter((name): name is string => Boolean(name));
 }
+function safeLyftaImage(value: unknown): string | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase();
+    const allowed = ["apilyfta.com", "cdnlyfta.com"].some((domain) => host === domain || host.endsWith("." + domain));
+    return url.protocol === "https:" && allowed ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -85,29 +96,77 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: message }, { status });
     }
 
-    // Lyfta's performed-exercises endpoint provides body-part and target-muscle IDs.
-    // If metadata is temporarily unavailable, keep importing the workouts without labels.
-    const exerciseIndex = new Map<string, any>();
-    try {
-      const catalogUrl = new URL("https://my.lyfta.app/api/v1/exercises");
-      catalogUrl.searchParams.set("limit", "100");
-      catalogUrl.searchParams.set("page", "1");
-      const catalogResponse = await fetch(catalogUrl, {
-        headers: { Authorization: "Bearer " + apiKey, Accept: "application/json" },
-        cache: "no-store",
-        signal: AbortSignal.timeout(12000),
-      });
-      if (catalogResponse.ok) {
-        const catalog = await catalogResponse.json().catch(() => ({}));
-        for (const exercise of Array.isArray(catalog?.exercises) ? catalog.exercises : []) {
-          if (exercise?.id != null) exerciseIndex.set(String(exercise.id), exercise);
+    // Refresh Lyfta's performed-exercise catalog on page 1 and cache it per user.
+    // Later workout pages reuse this cached catalog, so older exercises keep their
+    // images/body-part/muscle labels without refetching the catalog on every page.
+    if (parsed.data.page === 1) {
+      try {
+        const catalogExercises: Array<Record<string, unknown>> = [];
+        for (let catalogPage = 1; catalogPage <= 5; catalogPage += 1) {
+          const catalogUrl = new URL("https://my.lyfta.app/api/v1/exercises");
+          catalogUrl.searchParams.set("limit", "100");
+          catalogUrl.searchParams.set("page", String(catalogPage));
+          const catalogResponse = await fetch(catalogUrl, {
+            headers: { Authorization: "Bearer " + apiKey, Accept: "application/json" },
+            cache: "no-store",
+            signal: AbortSignal.timeout(12000),
+          });
+          if (!catalogResponse.ok) break;
+          const catalog = await catalogResponse.json().catch(() => ({}));
+          const exercises = Array.isArray(catalog?.exercises) ? catalog.exercises : [];
+          for (const exercise of exercises) {
+            if (exercise?.id != null) catalogExercises.push(exercise as Record<string, unknown>);
+          }
+          if (exercises.length < 100 || (Number(catalog.total_pages) > 0 && catalogPage >= Number(catalog.total_pages))) break;
         }
+        if (catalogExercises.length) await saveLyftaExerciseCatalog(user.id, catalogExercises);
+      } catch (catalogError) {
+        console.warn("[api/forge/lyfta/sync] Exercise metadata refresh failed; using the previous catalog cache.", catalogError);
       }
-    } catch (catalogError) {
-      console.warn("[api/forge/lyfta/sync] Exercise metadata unavailable; importing workout records without muscle tags.", catalogError);
     }
+    const catalogRows = await loadLyftaExerciseCatalog(user.id);
+    const exerciseIndex = new Map<string, any>(catalogRows.map((exercise) => [String(exercise.id), exercise]));
 
     const workouts = Array.isArray(data.workouts) ? data.workouts : [];
+
+    // Lyfta exposes best-set progress per performed exercise. Fetch a small bounded
+    // set per page to stay comfortably within Lyfta's documented rate limit.
+    const exerciseIds: string[] = Array.from(new Set<string>(workouts.flatMap((workout: any): string[] =>
+      Array.isArray(workout?.exercises)
+        ? workout.exercises.flatMap((exercise: any): string[] => exercise?.exercise_id == null ? [] : [String(exercise.exercise_id)])
+        : []
+    ))).slice(0, 8);
+    const progressIndex = new Map<string, Array<Record<string, unknown>>>();
+    await Promise.all(exerciseIds.map(async (exerciseId) => {
+      try {
+        const progressUrl = new URL("https://my.lyfta.app/api/v1/exercises/progress");
+        progressUrl.searchParams.set("duration", "365");
+        progressUrl.searchParams.set("exercise_id", exerciseId);
+        const progressResponse = await fetch(progressUrl, {
+          headers: { Authorization: "Bearer " + apiKey, Accept: "application/json" },
+          cache: "no-store",
+          signal: AbortSignal.timeout(10000),
+        });
+        if (!progressResponse.ok) return;
+        const progressBody = await progressResponse.json().catch(() => ({}));
+        if (progressBody?.status !== true || !Array.isArray(progressBody.data)) return;
+        const points = progressBody.data.slice(0, 100).flatMap((point: any) => {
+          const date = String(point?.date || "").slice(0, 10);
+          if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) return [];
+          return [{
+            date,
+            bestWeight: positiveNumber(point.best_weight) ?? null,
+            bestReps: positiveNumber(point.best_reps) ?? null,
+            bestVolume: positiveNumber(point.best_volume) ?? null,
+            estimatedRm: positiveNumber(point.estimated_rm) ?? null,
+          }];
+        });
+        progressIndex.set(exerciseId, points);
+      } catch (progressError) {
+        console.warn("[api/forge/lyfta/sync] Exercise progress unavailable for " + exerciseId, progressError);
+      }
+    }));
+
     const items = workouts.flatMap((workout: any) => {
       if (workout?.id == null) return [];
       const exerciseDetails = Array.isArray(workout.exercises) ? workout.exercises.slice(0, 40).map((exercise: any) => {
@@ -116,6 +175,9 @@ export async function POST(request: NextRequest) {
           exerciseId: exercise.exercise_id == null ? null : String(exercise.exercise_id),
           name: String(exercise.excercise_name || exercise.exercise_name || catalog?.name || "Exercise").slice(0, 120),
           exerciseType: String(exercise.exercise_type || catalog?.exercise_type || ""),
+          imageUrl: safeLyftaImage(exercise.exercise_image || catalog?.image_name),
+          progress: exercise.exercise_id == null ? [] : (progressIndex.get(String(exercise.exercise_id)) || []),
+          progressWeightUnit: String(catalog?.weight_unit || workout.weight_unit || ""),
           bodyParts: mappedNames(catalog?.body_part_id, BODY_PARTS),
           targetMuscles: mappedNames(catalog?.Target_muscles_id, MUSCLES),
           synergistMuscles: mappedNames(catalog?.Synergist_muscles_id, MUSCLES),
@@ -168,7 +230,7 @@ export async function POST(request: NextRequest) {
       hasMore: parsed.data.page < totalPages,
       nextPage,
       received: workouts.length,
-      imported: result.imported, skipped: result.skipped,
+      imported: result.imported, skipped: result.skipped, updated: result.updated,
       totalRecords: Number(data.total_records || 0),
       taggedExercises: exerciseIndex.size,
     }, { headers: { "Cache-Control": "no-store, private" } });

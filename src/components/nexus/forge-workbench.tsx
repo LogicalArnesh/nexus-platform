@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { Activity, BarChart3, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Download, Dumbbell, ExternalLink, FileUp, HeartPulse, Loader2, Mail, Plus, RefreshCw, Sparkles, Trash2, Unplug } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
@@ -43,6 +44,16 @@ function numberInRange(value: string, min: number, max: number) {
 function prettyDate(value: string) {
   return dateFromKey(value).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 }
+function isLyftaImageUrl(value: unknown): value is string {
+  if (typeof value !== "string" || !value) return false;
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase();
+    return url.protocol === "https:" && ["apilyfta.com", "cdnlyfta.com"].some((domain) => host === domain || host.endsWith("." + domain));
+  } catch {
+    return false;
+  }
+}
 
 export function ForgeWorkbench() {
   const [entries, setEntries] = useState<ForgeEntry[]>([]);
@@ -60,6 +71,7 @@ export function ForgeWorkbench() {
   const [lyftaPage, setLyftaPage] = useState(1);
   const [stravaPage, setStravaPage] = useState(1);
   const [syncSummary, setSyncSummary] = useState("");
+  const [selectedLyftaExerciseId, setSelectedLyftaExerciseId] = useState("");
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [filter, setFilter] = useState<"all" | "workout" | "rest">("all");
   const [search, setSearch] = useState("");
@@ -163,9 +175,52 @@ export function ForgeWorkbench() {
     }
     return Array.from(groups.entries()).map(([name, item]) => ({
       name, sessions: item.sessions.size, sets: item.sets, lastDate: item.lastDate,
+      daysSinceLastLogged: Math.max(0, Math.floor((dateFromKey(today).getTime() - dateFromKey(item.lastDate).getTime()) / 86400000)),
       exercises: Array.from(item.exercises).slice(0, 4),
     })).sort((a, b) => b.sessions - a.sessions || b.sets - a.sets || a.name.localeCompare(b.name));
+  }, [entries, today]);
+
+  const lyftaExerciseCards = useMemo(() => {
+    const map = new Map<string, {
+      key: string; name: string; imageUrl: string | null; bodyParts: string[]; targetMuscles: string[];
+      lastDate: string; sessions: Set<string>; progress: Array<{ date: string; bestWeight: number | null; bestReps: number | null; bestVolume: number | null; estimatedRm: number | null }>;
+      progressWeightUnit: string;
+    }>();
+    for (const entry of entries) {
+      if (entry.payload.provider !== "lyfta") continue;
+      const details = entry.payload.providerDetails as Record<string, unknown> | undefined;
+      const exercises = Array.isArray(details?.exercises) ? details.exercises as any[] : [];
+      for (const exercise of exercises) {
+        const name = String(exercise.name || "Exercise");
+        const key = String(exercise.exerciseId || name).toLowerCase();
+        const existing = map.get(key) || {
+          key, name, imageUrl: null, bodyParts: [], targetMuscles: [], lastDate: "", sessions: new Set<string>(),
+          progress: [], progressWeightUnit: String(exercise.progressWeightUnit || details?.weightUnit || ""),
+        };
+        if (isLyftaImageUrl(exercise.imageUrl)) existing.imageUrl = exercise.imageUrl;
+        if (Array.isArray(exercise.bodyParts) && exercise.bodyParts.length) existing.bodyParts = exercise.bodyParts;
+        if (Array.isArray(exercise.targetMuscles) && exercise.targetMuscles.length) existing.targetMuscles = exercise.targetMuscles;
+        if (Array.isArray(exercise.progress) && exercise.progress.length) {
+          existing.progress = exercise.progress.map((point: any) => ({
+            date: String(point.date || ""),
+            bestWeight: typeof point.bestWeight === "number" ? point.bestWeight : null,
+            bestReps: typeof point.bestReps === "number" ? point.bestReps : null,
+            bestVolume: typeof point.bestVolume === "number" ? point.bestVolume : null,
+            estimatedRm: typeof point.estimatedRm === "number" ? point.estimatedRm : null,
+          })).filter((point: any) => /^\\d{4}-\\d{2}-\\d{2}$/.test(point.date));
+          existing.progressWeightUnit = String(exercise.progressWeightUnit || existing.progressWeightUnit || "");
+        }
+        existing.lastDate = existing.lastDate > entry.payload.date ? existing.lastDate : entry.payload.date;
+        existing.sessions.add(entry.id);
+        map.set(key, existing);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.lastDate.localeCompare(a.lastDate));
   }, [entries]);
+  const selectedLyftaExercise = lyftaExerciseCards.find((exercise) => exercise.key === selectedLyftaExerciseId) || lyftaExerciseCards[0] || null;
+  const selectedLyftaProgress = useMemo(() => (selectedLyftaExercise?.progress || [])
+    .slice().sort((a, b) => a.date.localeCompare(b.date)), [selectedLyftaExercise]);
+  const maxMuscleExposure = Math.max(1, ...muscleExposure.map((item) => item.sessions));
   const dailyChart = useMemo(() => Array.from({ length: 14 }, (_, index) => {
     const date = new Date(); date.setDate(date.getDate() - (13 - index));
     const key = localDate(date), selected = entries.filter((entry) => entry.payload.date === key);
@@ -268,13 +323,18 @@ export function ForgeWorkbench() {
   async function generateReflection() {
     setBusy("ai"); setError(""); setReflection(""); setNotice("");
     try {
-      const context = entries.slice(0, 20).map((entry) => {
+      let context = entries.slice(0, 12).map((entry) => {
         const details = entry.payload.providerDetails as Record<string, unknown> | undefined;
-        const exercises = Array.isArray(details?.exercises) ? (details.exercises as any[]).slice(0, 8).map((exercise) => ({
-          name: String(exercise.name || "Exercise"),
-          bodyParts: Array.isArray(exercise.bodyParts) ? exercise.bodyParts : [],
-          targetMuscles: Array.isArray(exercise.targetMuscles) ? exercise.targetMuscles : [],
-          sets: (Array.isArray(exercise.sets) ? exercise.sets : []).slice(0, 8).map((set: any) => ({
+        const exercises = Array.isArray(details?.exercises) ? (details.exercises as any[]).slice(0, 5).map((exercise) => ({
+          name: String(exercise.name || "Exercise").slice(0, 80),
+          bodyParts: Array.isArray(exercise.bodyParts) ? exercise.bodyParts.slice(0, 8) : [],
+          targetMuscles: Array.isArray(exercise.targetMuscles) ? exercise.targetMuscles.slice(0, 8) : [],
+          progressWeightUnit: String(exercise.progressWeightUnit || ""),
+          progress: (Array.isArray(exercise.progress) ? exercise.progress : []).slice(-6).map((point: any) => ({
+            date: point.date || null, bestWeight: point.bestWeight ?? null,
+            bestReps: point.bestReps ?? null, bestVolume: point.bestVolume ?? null,
+          })),
+          sets: (Array.isArray(exercise.sets) ? exercise.sets : []).slice(0, 4).map((set: any) => ({
             weight: set.weight ?? null, reps: set.reps ?? null, rir: set.rir ?? null,
             completed: set.completed ?? null,
           })),
@@ -283,16 +343,19 @@ export function ForgeWorkbench() {
           date: entry.payload.date, type: entry.payload.type, category: entry.payload.category,
           provider: entry.payload.provider || "manual", durationMinutes: entry.payload.durationMinutes,
           sleepQuality: entry.payload.sleepQuality, energy: entry.payload.energy,
-          notes: entry.payload.notes, exercises,
+          notes: String(entry.payload.notes || "").slice(0, 240), exercises,
         };
       });
-      if (!context.length) throw new Error("Log a few activities first.");
+      if (!context.length) throw new Error("Sync Lyfta history or log an activity first.");
+      // The AI endpoint caps messages at 20,000 characters. Keep a safe margin.
+      while (context.length > 1 && JSON.stringify(context).length > 14_000) context = context.slice(0, -1);
+      const contextJson = JSON.stringify(context);
       const response = await fetch("/api/ai/chat", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           provider: "auto", agentId: "researcher", useCase: "Forge activity journal reflection",
           messages: [{ role: "user", content:
-            "Act as a cautious activity-log analyst, not a medical professional or personal trainer. Use only the supplied records. Report: (1) activity consistency and rest-day pattern; (2) Lyfta body-part and target-muscle exposure, using only the provided metadata and counting recorded sessions/sets; (3) exercise performance trends only where the same exercise and comparable units have enough records. Never describe training exposure as healing, recovery, tissue repair, or a percent healed. State clearly that Lyfta workouts cannot measure how much an injury or body part has healed. Do not diagnose, estimate injury healing, assign a medical readiness score, prescribe a workout or training schedule, recommend adding weight/sets/reps, or tell the user to train through pain. If asked whether to increase weight, say the app cannot safely clear a load increase; keep to the existing age-appropriate plan and ask a qualified coach or trusted adult to review technique and progression first. If notes mention pain, illness, dizziness, or unusual fatigue, advise pausing the affected activity and speaking with a trusted adult and qualified health professional. Do not discuss body appearance, calories, or weight loss. Keep the answer calm, specific, and non-judgmental. Label missing data. Data: " + JSON.stringify(context)
+            "Act as a cautious activity-log analyst, not a medical professional or personal trainer. Use only the supplied records. Report activity consistency, rest-day entries, Lyfta exercise imagery availability, body-part/target-muscle exposure, and exercise-history trends only when the same exercise and comparable units have enough records. Distinguish recorded training from biological recovery: Lyfta's documented API provides workouts, sets, exercise images, body-part and target-muscle tags, and best-set progress, but no validated injury-healing or muscle-recovery status. Never estimate healing percentage, diagnose, assign medical readiness, prescribe workouts or training intensity, recommend adding weight/sets/reps, or tell the user to train through pain. Do not discuss body appearance, calories, or weight loss. If asked about changing load or exercising around pain, explain that the app cannot clear a load increase and suggest review with a qualified coach or trusted adult; symptoms or injury warrant healthcare guidance. Keep the answer calm and specific. Label missing data. Data: " + contextJson
           }],
         }),
       });
@@ -336,6 +399,7 @@ export function ForgeWorkbench() {
     let page = startPage;
     let imported = 0;
     let skipped = 0;
+    let updated = 0;
     let received = 0;
     let pageCount = 0;
     let hasMore = true;
@@ -351,24 +415,25 @@ export function ForgeWorkbench() {
         if (!response.ok) throw new Error(data.error || "Lyfta sync failed.");
         imported += Number(data.imported || 0);
         skipped += Number(data.skipped || 0);
+        updated += Number(data.updated || 0);
         received += Number(data.received || 0);
         totalRecords = Number(data.totalRecords || totalRecords);
         pageCount += 1;
         hasMore = Boolean(data.hasMore);
         page = Number(data.nextPage || 1);
         setLyftaPage(hasMore ? page : 1);
-        setSyncSummary("Lyfta import in progress · page " + data.page + " of " + data.totalPages + " · " + imported + " new workouts imported.");
+        setSyncSummary("Lyfta import in progress · page " + data.page + " of " + data.totalPages + " · " + imported + " new · " + updated + " existing workouts enriched with images and muscle tags.");
       }
       await refresh();
       if (received === 0 && totalRecords === 0) {
         setSyncSummary("Lyfta is connected, but the API returned no workouts for this account. Check that the connected Lyfta account contains saved workouts.");
         setNotice("Lyfta connection is valid; no workout records were returned.");
       } else if (hasMore) {
-        setSyncSummary("Imported " + imported + " new Lyfta workouts across " + pageCount + " pages. More history remains; continue from page " + page + ".");
+        setSyncSummary("Imported " + imported + " new Lyfta workouts and enriched " + updated + " existing entries across " + pageCount + " pages. More history remains; continue from page " + page + ".");
         setNotice("Partial Lyfta history import completed. Continue the sync to load older workouts.");
         setView("activity");
       } else {
-        setSyncSummary("Lyfta history sync complete · " + received + " records received · " + imported + " new workouts imported · " + skipped + " already present or skipped · " + totalRecords + " total records reported by Lyfta.");
+        setSyncSummary("Lyfta history sync complete · " + received + " records received · " + imported + " new workouts imported · " + updated + " existing workouts enriched with image/muscle metadata · " + skipped + " already present · " + totalRecords + " total records reported by Lyfta.");
         setNotice("Lyfta history imported. Open Progress to see the body-part and exercise trends.");
         setView("activity");
       }
@@ -501,7 +566,7 @@ export function ForgeWorkbench() {
             <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p className="font-medium text-slate-100">{entry.payload.type === "rest" ? "Rest / recovery" : entry.name}</p>{entry.payload.provider && <span className="rounded border border-cyan-400/20 bg-cyan-400/5 px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-cyan-200">Synced · {entry.payload.provider}</span>}</div><p className="mt-1 text-xs text-slate-500">{prettyDate(entry.payload.date)} · {entry.payload.category} · sleep {entry.payload.sleepQuality == null ? "not logged" : entry.payload.sleepQuality + "/10"} · energy {entry.payload.energy == null ? "not logged" : entry.payload.energy + "/10"}</p>{entry.payload.notes && <p className="mt-1 break-words text-xs text-slate-400">{entry.payload.notes}</p>}</div>
             <div className="flex items-center gap-3"><div className="text-right text-xs text-slate-400">{entry.payload.durationMinutes ? entry.payload.durationMinutes + " min" : "—"}{entry.payload.volumeKg ? <p>{entry.payload.volumeKg} kg</p> : null}{entry.payload.distanceKm ? <p>{entry.payload.distanceKm} km</p> : null}</div><button title="Delete entry" aria-label="Delete entry" className="rounded-lg p-2 text-slate-600 hover:bg-rose-400/10 hover:text-rose-300" onClick={() => void deleteEntry(entry)}><Trash2 className="h-4 w-4" /></button></div>
           </div>
-          {entry.payload.provider === "lyfta" && Array.isArray(entry.payload.providerDetails?.exercises) && <details className="mt-3 rounded-xl border border-slate-800 bg-slate-950/40 p-3"><summary className="cursor-pointer text-xs font-medium text-cyan-200">View exercise and set breakdown</summary><div className="mt-3 space-y-3">{(entry.payload.providerDetails.exercises as Array<{ name?: string; bodyParts?: string[]; targetMuscles?: string[]; sets?: Array<{ reps?: string | null; weight?: string | null; duration?: string | null; distance?: string | null; completed?: boolean | null }> }>).map((exercise, exerciseIndex) => <div key={exerciseIndex}><p className="text-xs font-semibold text-slate-200">{exercise.name || "Exercise"}</p>{((exercise.bodyParts?.length || 0) + (exercise.targetMuscles?.length || 0) > 0) && <p className="mt-1 text-[10px] text-cyan-200/80">{[...(exercise.bodyParts || []), ...(exercise.targetMuscles || [])].join(" · ")}</p>}<div className="mt-1 flex flex-wrap gap-1.5">{(exercise.sets || []).map((set, setIndex) => <span key={setIndex} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] text-slate-300">Set {setIndex + 1}: {[set.weight ? set.weight + " " + String(entry.payload.providerDetails?.weightUnit || "") : "", set.reps ? set.reps + " reps" : "", set.duration ? set.duration : "", set.distance ? set.distance : ""].filter(Boolean).join(" × ") || "Recorded"}{set.completed === true ? " · done" : ""}</span>)}</div></div>)}</div></details>}
+          {entry.payload.provider === "lyfta" && Array.isArray(entry.payload.providerDetails?.exercises) && <details className="mt-3 rounded-xl border border-slate-800 bg-slate-950/40 p-3"><summary className="cursor-pointer text-xs font-medium text-cyan-200">View exercise, image and set breakdown</summary><div className="mt-3 space-y-3">{(entry.payload.providerDetails.exercises as Array<{ name?: string; imageUrl?: string | null; bodyParts?: string[]; targetMuscles?: string[]; sets?: Array<{ reps?: string | null; weight?: string | null; duration?: string | null; distance?: string | null; completed?: boolean | null }> }>).map((exercise, exerciseIndex) => <div key={exerciseIndex} className="flex gap-3"><div className="min-w-0 flex-1"><p className="text-xs font-semibold text-slate-200">{exercise.name || "Exercise"}</p>{isLyftaImageUrl(exercise.imageUrl) && <Image src={exercise.imageUrl} alt={exercise.name || "Lyfta exercise"} width={84} height={84} unoptimized className="mt-2 h-20 w-20 rounded-lg bg-slate-900 object-contain" />}{((exercise.bodyParts?.length || 0) + (exercise.targetMuscles?.length || 0) > 0) && <p className="mt-1 text-[10px] text-cyan-200/80">{[...(exercise.bodyParts || []), ...(exercise.targetMuscles || [])].join(" · ")}</p>}<div className="mt-1 flex flex-wrap gap-1.5">{(exercise.sets || []).map((set, setIndex) => <span key={setIndex} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] text-slate-300">Set {setIndex + 1}: {[set.weight ? set.weight + " " + String(entry.payload.providerDetails?.weightUnit || "") : "", set.reps ? set.reps + " reps" : "", set.duration ? set.duration : "", set.distance ? set.distance : ""].filter(Boolean).join(" × ") || "Recorded"}{set.completed === true ? " · done" : ""}</span>)}</div></div></div>)}</div></details>}
         </article>)}</div>
         {!visibleEntries.length && <p className="py-8 text-center text-sm text-slate-500">No matching entries.</p>}
       </section>}
@@ -511,8 +576,29 @@ export function ForgeWorkbench() {
         <article className={panel}><h2 className="mb-4 font-semibold text-white">Logged sessions per week</h2><div className="h-72"><ResponsiveContainer width="100%" height="100%"><LineChart data={weeklyChart}><CartesianGrid stroke="#1e293b" strokeDasharray="3 3" vertical={false} /><XAxis dataKey="week" stroke="#64748b" /><YAxis allowDecimals={false} stroke="#64748b" /><Tooltip contentStyle={{ background: "#0b1220", border: "1px solid #334155", borderRadius: 12 }} /><Line dataKey="sessions" name="Sessions" stroke="#22d3ee" strokeWidth={2.5} dot={{ r: 3 }} /></LineChart></ResponsiveContainer></div></article>
         <article className={panel + " xl:col-span-2"}><h2 className="mb-3 font-semibold text-white">Journal totals</h2><div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{[{ label: "Activities", value: workouts.length }, { label: "Rest entries", value: rests.length }, { label: "Logged minutes", value: workouts.reduce((sum, item) => sum + item.payload.durationMinutes, 0) }, { label: "Total entries", value: entries.length }].map((item) => <div key={item.label} className="rounded-xl border border-slate-800 bg-slate-950/50 p-3"><p className="text-[10px] uppercase tracking-wider text-slate-500">{item.label}</p><p className="mt-1 text-2xl font-semibold text-white">{item.value}</p></div>)}</div></article>
         <article className={panel + " xl:col-span-2"}>
-          <div className="mb-4"><h2 className="font-semibold text-white">Lyfta body-part and muscle exposure</h2><p className="mt-1 text-xs leading-5 text-slate-500">Counts Lyfta-tagged body areas and target muscles, with recorded sessions, sets and last-trained dates. It shows training exposure only—not how much tissue has healed.</p></div>
-          {muscleExposure.length ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{muscleExposure.map((item) => <div key={item.name} className="rounded-xl border border-slate-800 bg-slate-950/50 p-3"><p className="font-medium text-slate-100">{item.name}</p><div className="mt-2 flex gap-4 text-xs text-slate-400"><span>{item.sessions} sessions</span><span>{item.sets} sets logged</span></div><p className="mt-1 text-[10px] text-slate-500">Last trained: {prettyDate(item.lastDate)}</p>{item.exercises.length > 0 && <p className="mt-2 text-[10px] text-slate-500">{item.exercises.join(" · ")}</p>}</div>)}</div> : <p className="rounded-xl border border-slate-800 bg-slate-950/40 p-4 text-sm text-slate-400">No Lyfta muscle tags are available yet. Sync Lyfta workout history; areas appear when Lyfta provides exercise metadata.</p>}
+          <div className="mb-4"><h2 className="font-semibold text-white">Lyfta body-part and muscle exposure</h2><p className="mt-1 text-xs leading-5 text-slate-500">Counts Lyfta-tagged body areas and target muscles, sessions, sets and time since the last recorded session. Time since exposure is not a healing, recovery or readiness score.</p></div>
+          {muscleExposure.length ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{muscleExposure.map((item) => <div key={item.name} className="rounded-xl border border-slate-800 bg-slate-950/50 p-3"><p className="font-medium text-slate-100">{item.name}</p><div className="mt-2 flex gap-4 text-xs text-slate-400"><span>{item.sessions} sessions</span><span>{item.sets} sets logged</span></div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-800"><div className="h-full rounded-full bg-cyan-400/80" style={{ width: Math.max(8, Math.round(item.sessions / maxMuscleExposure * 100)) + "%" }} /></div><p className="mt-1 text-[10px] text-slate-500">Last logged: {prettyDate(item.lastDate)} · {item.daysSinceLastLogged} day(s) since session</p>{item.exercises.length > 0 && <p className="mt-2 text-[10px] text-slate-500">{item.exercises.join(" · ")}</p>}</div>)}</div> : <p className="rounded-xl border border-slate-800 bg-slate-950/40 p-4 text-sm text-slate-400">No Lyfta muscle tags are available yet. Sync Lyfta workout history; areas appear when Lyfta provides exercise metadata.</p>}
+          <p className="mt-3 text-[10px] leading-4 text-slate-500">Lyfta’s documented API does not provide a validated injury-healing or muscle-recovery status. This view only summarizes recorded exercise history and calendar gaps.</p>
+          <div className="mt-6 border-t border-slate-800 pt-5">
+            <div className="mb-3"><h3 className="font-semibold text-white">Exercise performance history</h3><p className="mt-1 text-xs text-slate-500">Lyfta best-set history by date. This tracks recorded performance, not recovery or a recommendation to increase weight.</p></div>
+            {lyftaExerciseCards.length ? <>
+              <label className="mb-3 block max-w-md text-xs text-slate-400">Exercise<select className={field + " mt-1"} value={selectedLyftaExercise?.key || ""} onChange={(event) => setSelectedLyftaExerciseId(event.target.value)}>{lyftaExerciseCards.map((exercise) => <option key={exercise.key} value={exercise.key}>{exercise.name}</option>)}</select></label>
+              {selectedLyftaExercise && selectedLyftaProgress.length ? <div className="grid gap-4 lg:grid-cols-2">
+                <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3">
+                  <p className="mb-3 text-xs font-medium text-slate-300">Best set weight · {selectedLyftaExercise.progressWeightUnit || "unit not returned"}</p>
+                  <div className="h-56"><ResponsiveContainer width="100%" height="100%"><LineChart data={selectedLyftaProgress}><CartesianGrid stroke="#1e293b" strokeDasharray="3 3" vertical={false} /><XAxis dataKey="date" stroke="#64748b" tick={{ fontSize: 9 }} /><YAxis stroke="#64748b" tick={{ fontSize: 10 }} /><Tooltip contentStyle={{ background: "#0b1220", border: "1px solid #334155", borderRadius: 12 }} /><Line type="monotone" dataKey="bestWeight" name="Best set weight" stroke="#22d3ee" strokeWidth={2.5} connectNulls dot={{ r: 3 }} /></LineChart></ResponsiveContainer></div>
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3">
+                  <p className="mb-3 text-xs font-medium text-slate-300">Best set reps by date</p>
+                  <div className="h-56"><ResponsiveContainer width="100%" height="100%"><LineChart data={selectedLyftaProgress}><CartesianGrid stroke="#1e293b" strokeDasharray="3 3" vertical={false} /><XAxis dataKey="date" stroke="#64748b" tick={{ fontSize: 9 }} /><YAxis stroke="#64748b" tick={{ fontSize: 10 }} /><Tooltip contentStyle={{ background: "#0b1220", border: "1px solid #334155", borderRadius: 12 }} /><Line type="monotone" dataKey="bestReps" name="Best set reps" stroke="#a78bfa" strokeWidth={2.5} connectNulls dot={{ r: 3 }} /></LineChart></ResponsiveContainer></div>
+                </div>
+              </div> : <p className="rounded-xl border border-slate-800 bg-slate-950/40 p-4 text-sm text-slate-400">No dated best-set progress was returned for this exercise yet. Re-sync Lyfta to refresh progress records.</p>}
+            </> : <p className="rounded-xl border border-slate-800 bg-slate-950/40 p-4 text-sm text-slate-400">No Lyfta exercises available yet.</p>}
+          </div>
+          <div className="mt-6 border-t border-slate-800 pt-5">
+            <div className="mb-3"><h3 className="font-semibold text-white">Lyfta exercise images</h3><p className="mt-1 text-xs text-slate-500">Images and body-part labels are taken from the exercise data returned by Lyfta.</p></div>
+            {lyftaExerciseCards.length ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{lyftaExerciseCards.map((exercise) => <div key={exercise.key} className="flex gap-3 rounded-xl border border-slate-800 bg-slate-950/50 p-3">{exercise.imageUrl ? <Image src={exercise.imageUrl} alt={exercise.name + " exercise demonstration"} width={92} height={92} unoptimized className="h-[92px] w-[92px] shrink-0 rounded-lg bg-slate-900 object-contain" /> : <div className="flex h-[92px] w-[92px] shrink-0 items-center justify-center rounded-lg bg-slate-900 text-[10px] text-slate-600">No image</div>}<div className="min-w-0"><p className="text-sm font-medium text-slate-100">{exercise.name}</p><p className="mt-1 text-[10px] text-slate-400">{[...exercise.bodyParts, ...exercise.targetMuscles].join(" · ") || "Muscle tags not returned"}</p><p className="mt-1 text-[10px] text-slate-500">{exercise.sessions.size} session(s) · last logged {prettyDate(exercise.lastDate)}</p></div></div>)}</div> : <p className="rounded-xl border border-slate-800 bg-slate-950/40 p-4 text-sm text-slate-400">No Lyfta exercise cards yet. Sync workouts to load exercise images and metadata.</p>}
+          </div>
         </article>
       </section>}
 

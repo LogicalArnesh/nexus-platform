@@ -36,6 +36,8 @@ export async function ensureForgeIntegrationSchema() {
         "CREATE INDEX IF NOT EXISTS idx_forge_oauth_expiry ON forge_oauth_states(expires_at)",
         "CREATE TABLE IF NOT EXISTS forge_synced_activities (user_id TEXT NOT NULL, provider TEXT NOT NULL, external_id TEXT NOT NULL, project_id TEXT NOT NULL, imported_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (user_id, provider, external_id), UNIQUE (project_id))",
         "CREATE INDEX IF NOT EXISTS idx_forge_synced_user_provider ON forge_synced_activities(user_id, provider, imported_at)",
+        "CREATE TABLE IF NOT EXISTS forge_lyfta_exercise_catalog (user_id TEXT NOT NULL, exercise_id TEXT NOT NULL, exercise_json TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (user_id, exercise_id))",
+        "CREATE INDEX IF NOT EXISTS idx_forge_lyfta_catalog_user ON forge_lyfta_exercise_catalog(user_id)",
       ], "write");
     })().catch((error) => {
       schemaPromise = null;
@@ -131,6 +133,35 @@ export async function loadLyftaApiKey(userId: string) {
   catch { return null; }
 }
 
+export async function saveLyftaExerciseCatalog(userId: string, exercises: Array<Record<string, unknown>>) {
+  await ensureForgeIntegrationSchema();
+  const rows = exercises.flatMap((exercise) => {
+    if (exercise.id == null) return [];
+    const json = JSON.stringify(exercise);
+    return json.length <= 12000 ? [{
+      sql: "INSERT INTO forge_lyfta_exercise_catalog (user_id, exercise_id, exercise_json, updated_at) VALUES (?, ?, ?, datetime('now')) ON CONFLICT(user_id, exercise_id) DO UPDATE SET exercise_json = excluded.exercise_json, updated_at = datetime('now')",
+      args: [userId, String(exercise.id), json],
+    }] : [];
+  });
+  if (rows.length) await getDb().batch(rows, "write");
+}
+
+export async function loadLyftaExerciseCatalog(userId: string) {
+  await ensureForgeIntegrationSchema();
+  const result = await getDb().execute({
+    sql: "SELECT exercise_json FROM forge_lyfta_exercise_catalog WHERE user_id = ?",
+    args: [userId],
+  });
+  return result.rows.flatMap((row) => {
+    try {
+      const exercise = JSON.parse(String(row.exercise_json || "{}"));
+      return exercise && typeof exercise === "object" && !Array.isArray(exercise) ? [exercise as Record<string, unknown>] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
 export async function getStravaAccessToken(userId: string) {
   const row = await getForgeConnection(userId, "strava");
   if (!row) throw new Error("Connect Strava before syncing activities.");
@@ -171,11 +202,77 @@ export async function importForgeProviderActivities(userId: string, provider: Fo
   const db = getDb();
   let imported = 0;
   let skipped = 0;
+  let updated = 0;
+
   for (const item of items) {
     const externalId = String(item.externalId).slice(0, 160);
     if (!externalId) { skipped += 1; continue; }
     const payloadText = JSON.stringify(item.payload);
     if (payloadText.length > 30000) { skipped += 1; continue; }
+
+    // A re-sync must enrich previously imported rows as well; otherwise old records
+    // would never acquire the newly available Lyfta image and muscle metadata.
+    const existing = await db.execute({
+      sql: "SELECT s.project_id, p.payload_json FROM forge_synced_activities s LEFT JOIN nexus_app_projects p ON p.id = s.project_id WHERE s.user_id = ? AND s.provider = ? AND s.external_id = ? LIMIT 1",
+      args: [userId, provider, externalId],
+    });
+    const existingRow = existing.rows[0];
+    if (existingRow) {
+      if (provider === "lyfta" && existingRow.payload_json) {
+        let previous: Record<string, any> = {};
+        try {
+          const parsed = JSON.parse(String(existingRow.payload_json));
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) previous = parsed;
+        } catch { /* replaced by the valid imported payload below */ }
+        const previousDetails = previous.providerDetails && typeof previous.providerDetails === "object"
+          ? previous.providerDetails as Record<string, any> : {};
+        const nextDetails = item.payload.providerDetails && typeof item.payload.providerDetails === "object"
+          ? item.payload.providerDetails as Record<string, any> : {};
+        const oldExercises = Array.isArray(previousDetails.exercises) ? previousDetails.exercises as Array<Record<string, any>> : [];
+        const nextExercises = Array.isArray(nextDetails.exercises) ? nextDetails.exercises as Array<Record<string, any>> : [];
+        const oldByKey = new Map<string, Record<string, any>>();
+        for (const exercise of oldExercises) {
+          const key = String(exercise.exerciseId || exercise.name || "").toLowerCase();
+          if (key) oldByKey.set(key, exercise);
+        }
+        const mergedExercises = nextExercises.map((exercise) => {
+          const key = String(exercise.exerciseId || exercise.name || "").toLowerCase();
+          const old = oldByKey.get(key) || {};
+          return {
+            ...old,
+            ...exercise,
+            imageUrl: typeof exercise.imageUrl === "string" && exercise.imageUrl ? exercise.imageUrl : (old.imageUrl || null),
+            bodyParts: Array.isArray(exercise.bodyParts) && exercise.bodyParts.length ? exercise.bodyParts : (old.bodyParts || []),
+            targetMuscles: Array.isArray(exercise.targetMuscles) && exercise.targetMuscles.length ? exercise.targetMuscles : (old.targetMuscles || []),
+            synergistMuscles: Array.isArray(exercise.synergistMuscles) && exercise.synergistMuscles.length ? exercise.synergistMuscles : (old.synergistMuscles || []),
+            progress: Array.isArray(exercise.progress) && exercise.progress.length ? exercise.progress : (old.progress || []),
+            progressWeightUnit: exercise.progressWeightUnit || old.progressWeightUnit || null,
+            sets: Array.isArray(exercise.sets) && exercise.sets.length ? exercise.sets : (old.sets || []),
+          };
+        });
+        const nextKeys = new Set(nextExercises.map((exercise) => String(exercise.exerciseId || exercise.name || "").toLowerCase()));
+        const mergedDetails = {
+          ...previousDetails,
+          ...nextDetails,
+          exercises: [...mergedExercises, ...oldExercises.filter((exercise) => {
+            const key = String(exercise.exerciseId || exercise.name || "").toLowerCase();
+            return key && !nextKeys.has(key);
+          })],
+        };
+        const mergedPayload = { ...previous, ...item.payload, providerDetails: mergedDetails };
+        const mergedText = JSON.stringify(mergedPayload);
+        if (mergedText.length <= 30000 && mergedText !== String(existingRow.payload_json)) {
+          await db.execute({
+            sql: "UPDATE nexus_app_projects SET name = ?, summary = ?, payload_json = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND user_id = ?",
+            args: [item.name.slice(0, 120), item.summary.slice(0, 600), mergedText, String(existingRow.project_id), userId],
+          });
+          updated += 1;
+        }
+      }
+      skipped += 1;
+      continue;
+    }
+
     const projectId = generateId("npr");
     const results = await db.batch([
       {
@@ -190,5 +287,5 @@ export async function importForgeProviderActivities(userId: string, provider: Fo
     if (Number(results[1]?.rowsAffected || 0) > 0) imported += 1;
     else skipped += 1;
   }
-  return { imported, skipped };
+  return { imported, skipped, updated };
 }
