@@ -1,30 +1,34 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { listEvents, createEvent, countAttendees, countPasses } from "@/lib/events/service";
+import { getUserFromSessionToken } from "@/lib/auth/service";
 
 export async function GET(req: NextRequest) {
   try {
+    const user = await getUserFromSessionToken(req.cookies.get("nexus_session")?.value);
+    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
     const status = req.nextUrl.searchParams.get("status") || undefined;
     const events = await listEvents(status || undefined);
     const enriched = await Promise.all(
-      events.map(async (e) => ({
-        ...e,
-        attendees: await countAttendees(e.id),
-        passes: await countPasses(e.id),
+      events.map(async (event) => ({
+        ...event,
+        attendees: await countAttendees(event.id),
+        passes: await countPasses(event.id),
       }))
     );
-    return NextResponse.json({ events: enriched });
-  } catch (e) {
-    console.error("[events GET]", e);
+    return NextResponse.json({ events: enriched }, { headers: { "Cache-Control": "no-store, private" } });
+  } catch (error) {
+    console.error("[events GET]", error);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "Failed", events: [] },
+      { error: error instanceof Error ? error.message : "Could not load events.", events: [] },
       { status: 500 }
     );
   }
 }
 
 const createSchema = z.object({
-  name: z.string().min(2).max(200),
+  name: z.string().trim().min(2).max(200),
   description: z.string().max(2000).optional(),
   venue: z.string().max(200).optional(),
   startsAt: z.string().optional(),
@@ -41,10 +45,17 @@ const createSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
+    const user = await getUserFromSessionToken(req.cookies.get("nexus_session")?.value);
+    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
     const body = createSchema.safeParse(await req.json());
     if (!body.success) {
-      return NextResponse.json({ error: "Invalid input", details: body.error.flatten() }, { status: 400 });
+      return NextResponse.json({
+        error: "Event details are incomplete or invalid.",
+        details: body.error.flatten(),
+      }, { status: 400 });
     }
+
     const data = body.data;
     const event = await createEvent({
       name: data.name,
@@ -60,12 +71,13 @@ export async function POST(req: NextRequest) {
       isPaid: data.isPaid,
       priceCents: data.priceCents,
       currency: data.currency,
+      createdBy: user.id,
     });
     return NextResponse.json({ ok: true, event }, { status: 201 });
-  } catch (e) {
-    console.error("[events POST]", e);
+  } catch (error) {
+    console.error("[events POST]", error);
     return NextResponse.json(
-      { error: e instanceof Error ? e.message : "Create failed" },
+      { error: error instanceof Error ? error.message : "Could not create event." },
       { status: 500 }
     );
   }

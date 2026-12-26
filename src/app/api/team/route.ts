@@ -1,57 +1,101 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { getUserFromSessionToken } from "@/lib/auth/service";
+import { getUserFromSessionToken, requestPasswordReset } from "@/lib/auth/service";
 import { getDb, ensureSchema } from "@/lib/db";
 import { generateId } from "@/lib/auth/crypto";
-
-export async function GET(req: NextRequest) {
-  const user = await getUserFromSessionToken(req.cookies.get("nexus_session")?.value);
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  await ensureSchema();
-  const db = getDb();
-  try {
-    const rows = await db.execute({
-      sql: `SELECT u.id, u.email, u.full_name, COALESCE(m.role, u.role) as role
-            FROM users u
-            LEFT JOIN memberships m ON m.user_id = u.id
-            ORDER BY u.created_at DESC LIMIT 100`,
-      args: [],
-    });
-    return NextResponse.json({ members: rows.rows });
-  } catch (e) {
-    return NextResponse.json({ members: [], error: e instanceof Error ? e.message : "Failed" });
-  }
-}
+import { ensureUsageRow } from "@/lib/usage";
 
 const postSchema = z.object({
   email: z.string().email(),
   role: z.enum(["admin", "manager", "gate_staff", "member", "viewer"]),
 });
 
-export async function POST(req: NextRequest) {
-  const user = await getUserFromSessionToken(req.cookies.get("nexus_session")?.value);
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  const body = postSchema.safeParse(await req.json());
-  if (!body.success) return NextResponse.json({ error: "Invalid input" }, { status: 400 });
+function canManageTeam(role: string) {
+  return role === "platform_owner" || role === "admin";
+}
 
-  await ensureSchema();
-  const db = getDb();
-  const email = body.data.email.trim().toLowerCase();
-  let userId: string;
-  const existing = await db.execute({ sql: "SELECT id FROM users WHERE email = ?", args: [email] });
-  if (existing.rows[0]) {
-    userId = String(existing.rows[0].id);
-    await db.execute({
-      sql: "UPDATE users SET role = ?, updated_at = datetime('now') WHERE id = ?",
-      args: [body.data.role, userId],
-    });
-  } else {
-    userId = generateId("usr");
-    await db.execute({
-      sql: `INSERT INTO users (id, email, full_name, role, email_verified, plan)
-            VALUES (?, ?, ?, ?, 0, 'free')`,
-      args: [userId, email, email.split("@")[0], body.data.role],
-    });
+export async function GET(req: NextRequest) {
+  const actor = await getUserFromSessionToken(req.cookies.get("nexus_session")?.value);
+  if (!actor) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!canManageTeam(actor.role)) {
+    return NextResponse.json({ error: "Only platform owners and admins can view team records." }, { status: 403 });
   }
-  return NextResponse.json({ ok: true, userId, role: body.data.role });
+
+  try {
+    await ensureSchema();
+    const rows = await getDb().execute({
+      sql: "SELECT id, email, full_name, role, email_verified, created_at FROM users ORDER BY created_at DESC LIMIT 100",
+      args: [],
+    });
+    return NextResponse.json({ members: rows.rows }, { headers: { "Cache-Control": "no-store, private" } });
+  } catch (error) {
+    console.error("[team GET]", error);
+    return NextResponse.json({ error: error instanceof Error ? error.message : "Could not load team." }, { status: 500 });
+  }
+}
+
+export async function POST(req: NextRequest) {
+  const actor = await getUserFromSessionToken(req.cookies.get("nexus_session")?.value);
+  if (!actor) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!canManageTeam(actor.role)) {
+    return NextResponse.json({ error: "Only platform owners and admins can manage team roles." }, { status: 403 });
+  }
+
+  const parsed = postSchema.safeParse(await req.json());
+  if (!parsed.success) return NextResponse.json({ error: "Enter a valid email and team role." }, { status: 400 });
+  if (parsed.data.role === "admin" && actor.role !== "platform_owner") {
+    return NextResponse.json({ error: "Only the platform owner can assign admin access." }, { status: 403 });
+  }
+
+  try {
+    await ensureSchema();
+    const db = getDb();
+    const email = parsed.data.email.trim().toLowerCase();
+    const existing = await db.execute({
+      sql: "SELECT id, password_hash FROM users WHERE email = ? LIMIT 1",
+      args: [email],
+    });
+
+    let userId: string;
+    let invitationSent = false;
+    if (existing.rows[0]) {
+      userId = String(existing.rows[0].id);
+      const needsPasswordSetup = !existing.rows[0].password_hash;
+      await db.execute({
+        sql: "UPDATE users SET role = ?, email_verified = CASE WHEN ? = 1 THEN 1 ELSE email_verified END, updated_at = datetime('now') WHERE id = ?",
+        args: [parsed.data.role, needsPasswordSetup ? 1 : 0, userId],
+      });
+      if (needsPasswordSetup) {
+        await ensureUsageRow(userId, "free");
+        const mail = await requestPasswordReset(email);
+        if (!mail.ok) {
+          return NextResponse.json({ error: "The role was saved, but the password-setup email was not accepted. Retry the invite." }, { status: 502 });
+        }
+        invitationSent = true;
+      }
+    } else {
+      userId = generateId("usr");
+      await db.execute({
+        sql: "INSERT INTO users (id, email, full_name, role, email_verified, plan) VALUES (?, ?, ?, ?, 1, 'free')",
+        args: [userId, email, email.split("@")[0], parsed.data.role],
+      });
+      await ensureUsageRow(userId, "free");
+      const mail = await requestPasswordReset(email);
+      if (!mail.ok) {
+        return NextResponse.json({ error: "The team account was created, but its password-setup email was not accepted. Retry the invite." }, { status: 502 });
+      }
+      invitationSent = true;
+    }
+
+    return NextResponse.json({
+      ok: true,
+      userId,
+      role: parsed.data.role,
+      invitationSent,
+      message: invitationSent ? "Team account created. A secure password-setup email was accepted by the mail provider." : "Existing account role updated.",
+    });
+  } catch (error) {
+    console.error("[team POST]", error);
+    return NextResponse.json({ error: error instanceof Error ? error.message : "Could not add team member." }, { status: 500 });
+  }
 }

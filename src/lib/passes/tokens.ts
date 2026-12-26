@@ -11,8 +11,12 @@ export function hashPassToken(token: string): string {
 }
 
 export function buildPassVerifyUrl(token: string, baseUrl?: string): string {
-  const base = baseUrl || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-  return `${base.replace(/\/$/, "")}/v/${token}`;
+  const configured = baseUrl ||
+    process.env.VERCEL_PROJECT_PRODUCTION_URL ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    "https://nexusai-three-mauve.vercel.app";
+  const base = configured.startsWith("http") ? configured : `https://${configured}`;
+  return `${base.replace(/\/+$/, "")}/v/${token}`;
 }
 
 export function generatePublicId(): string {

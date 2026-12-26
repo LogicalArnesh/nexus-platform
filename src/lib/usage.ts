@@ -41,6 +41,14 @@ export const METRIC_LABELS: Record<UsageMetric, string> = {
   storage_mb: "Storage (MB)",
 };
 
+function appBaseUrl() {
+  const host = process.env.VERCEL_PROJECT_PRODUCTION_URL ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    "nexusai-three-mauve.vercel.app";
+  const base = host.startsWith("http") ? host : "https://" + host;
+  return base.endsWith("/") ? base.slice(0, -1) : base;
+}
+
 function fmt(n: number) {
   if (n >= Number.MAX_SAFE_INTEGER / 2) return "\u221e";
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -137,8 +145,7 @@ async function notifyQuota(
 
     const fullName = u.rows[0]?.full_name ? String(u.rows[0].full_name) : undefined;
     const snap = await getUsageSnapshot(userId);
-    const base =
-      process.env.NEXT_PUBLIC_APP_URL || "https://nexusai.vercel.app";
+    const base = appBaseUrl();
     const rows = snap.metrics.map((m) => ({
       label: METRIC_LABELS[m.key],
       used: fmt(m.used),
@@ -297,7 +304,7 @@ export async function sendUsageReportEmail(userId: string): Promise<{ ok: true }
         used: 0,
         limit: 0,
         rows,
-        upgradeUrl: `${process.env.NEXT_PUBLIC_APP_URL || "https://nexusai.vercel.app"}/usage`,
+        upgradeUrl: `${appBaseUrl()}/usage`,
       }),
       text: textLines.join("\n"),
       attachments: pdfBytes
@@ -310,8 +317,8 @@ export async function sendUsageReportEmail(userId: string): Promise<{ ok: true }
           ]
         : undefined,
     });
-    if (!mail.ok && mail.provider !== "console") {
-      return { ok: false, error: mail.error || "Email failed" };
+    if (!mail.ok) {
+      return { ok: false, error: mail.error || "Email was not accepted by a delivery provider." };
     }
     return { ok: true };
   } catch (e) {

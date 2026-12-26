@@ -14,15 +14,17 @@ export async function GET(req: NextRequest) {
     await ensureKeyTable();
     const [telemetry, db] = await Promise.all([getAiObservability(user.id), Promise.resolve(getDb())]);
     const keyRows = await db.execute({
-      sql: `SELECT provider, label, last_used_at FROM user_api_keys
-            WHERE user_id = ? ORDER BY provider ASC`,
+      sql: `SELECT id, provider, label, last_used_at, is_default FROM user_api_keys
+            WHERE user_id = ? ORDER BY provider ASC, is_default DESC, created_at ASC`,
       args: [user.id],
     });
     return NextResponse.json({
       ...telemetry,
       keys: keyRows.rows.map((row) => ({
+        id: String(row.id),
         provider: String(row.provider),
         label: row.label == null ? String(row.provider) : String(row.label),
+        is_default: Number(row.is_default) === 1,
         last_used_at: row.last_used_at == null ? null : String(row.last_used_at),
       })),
       scope: "This view contains requests made through this NEXUS account only.",

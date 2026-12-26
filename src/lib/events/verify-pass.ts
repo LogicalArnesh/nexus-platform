@@ -15,7 +15,8 @@ async function ready() {
 export async function verifyPassToken(
   rawToken: string,
   action: "entry" | "exit" | "check" = "entry",
-  scannedBy?: string
+  scannedBy?: string,
+  expectedEventId?: string
 ) {
   const db = await ready();
   const r = await db.execute({
@@ -28,6 +29,9 @@ export async function verifyPassToken(
   });
   const row = r.rows[0] as unknown as Record<string, unknown> | undefined;
   if (!row) return { ok: false as const, result: "rejected", reason: "Invalid pass" };
+  if (expectedEventId && String(row.event_id) !== expectedEventId) {
+    return { ok: false as const, result: "rejected", reason: "This pass belongs to a different event." };
+  }
   if (row.status === "revoked") {
     return {
       ok: false as const,

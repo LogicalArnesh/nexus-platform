@@ -24,12 +24,13 @@ export default function DemoNewEventPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title,
+          name: title,
           mode,
-          location: location || undefined,
-          meeting_url: meetingUrl || undefined,
-          starts_at: startsAt || undefined,
+          venue: location || undefined,
+          meetingUrl: meetingUrl || undefined,
+          startsAt: startsAt || undefined,
           capacity: Number(capacity) || 100,
+          status: "published",
         }),
       });
       const data = await res.json();

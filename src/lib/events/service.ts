@@ -19,8 +19,48 @@ function id(p = "evt") {
   return `${p}_${randomBytes(10).toString("hex")}`;
 }
 
+let eventSchemaPromise: Promise<void> | null = null;
+
+async function ensureEventColumns() {
+  const db = getDb();
+  const result = await db.execute("PRAGMA table_info(events)");
+  const existing = new Set(result.rows.map((row) => String(row.name)));
+  const additions: Array<[string, string]> = [
+    ["org_id", "ALTER TABLE events ADD COLUMN org_id TEXT"],
+    ["mode", "ALTER TABLE events ADD COLUMN mode TEXT NOT NULL DEFAULT 'offline'"],
+    ["meeting_url", "ALTER TABLE events ADD COLUMN meeting_url TEXT"],
+    ["starts_at", "ALTER TABLE events ADD COLUMN starts_at TEXT"],
+    ["ends_at", "ALTER TABLE events ADD COLUMN ends_at TEXT"],
+    ["capacity", "ALTER TABLE events ADD COLUMN capacity INTEGER DEFAULT 0"],
+    ["cover_url", "ALTER TABLE events ADD COLUMN cover_url TEXT"],
+    ["created_by", "ALTER TABLE events ADD COLUMN created_by TEXT"],
+    ["updated_at", "ALTER TABLE events ADD COLUMN updated_at TEXT DEFAULT '1970-01-01 00:00:00'"],
+  ];
+  for (const [column, sql] of additions) {
+    if (!existing.has(column)) {
+      await db.execute(sql);
+      existing.add(column);
+    }
+  }
+}
+
+function appBaseUrl() {
+  const host = process.env.VERCEL_PROJECT_PRODUCTION_URL ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    "nexusai-three-mauve.vercel.app";
+  const base = host.startsWith("http") ? host : `https://${host}`;
+  return base.replace(/\/+$/, "");
+}
+
 async function ready() {
   await ensureSchema();
+  if (!eventSchemaPromise) {
+    eventSchemaPromise = ensureEventColumns().catch((error) => {
+      eventSchemaPromise = null;
+      throw error;
+    });
+  }
+  await eventSchemaPromise;
   return getDb();
 }
 
@@ -195,8 +235,7 @@ export async function registerForEvent(input: {
     args: [passId, input.eventId, attendeeId, publicId, hash(passToken), input.category || "General"],
   });
 
-  const base = process.env.NEXT_PUBLIC_APP_URL || "https://nexusai.vercel.app";
-  const passUrl = `${base}/v/${passToken}`;
+  const passUrl = `${appBaseUrl()}/v/${passToken}`;
 
   try {
     await sendEmail({
@@ -242,7 +281,7 @@ export async function issuePassesForEvent(eventId: string) {
   const event = await getEvent(eventId);
   if (!event) return { ok: false as const, error: "Event not found" };
   let created = 0;
-  const base = process.env.NEXT_PUBLIC_APP_URL || "https://nexusai.vercel.app";
+  const base = appBaseUrl();
   for (const att of attendees) {
     const existing = await db.execute({
       sql: "SELECT id FROM passes WHERE attendee_id = ?",
