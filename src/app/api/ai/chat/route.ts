@@ -29,7 +29,7 @@ type AiResult = { content: string; provider: string; model: string; usage?: Usag
 const COMPAT: Record<string, { base: string; env: string[]; model: string }> = {
   xai: { base: "https://api.x.ai/v1", env: ["XAI_API_KEY", "GROK_API_KEY"], model: "grok-3" },
   groq: { base: "https://api.groq.com/openai/v1", env: ["GROQ_API_KEY"], model: "llama-3.3-70b-versatile" },
-  openrouter: { base: "https://openrouter.ai/api/v1", env: ["OPENROUTER_API_KEY"], model: "google/gemini-2.0-flash-001" },
+  openrouter: { base: "https://openrouter.ai/api/v1", env: ["OPENROUTER_API_KEY"], model: "google/gemini-3.8-flash" },
   openai: { base: "https://api.openai.com/v1", env: ["OPENAI_API_KEY"], model: "gpt-4o-mini" },
   nvidia: { base: "https://integrate.api.nvidia.com/v1", env: ["NVIDIA_API_KEY"], model: "meta/llama-3.1-70b-instruct" },
 };
@@ -112,37 +112,59 @@ async function callAnthropic(apiKey: string, model: string, system: string, mess
   return { content, provider: "anthropic", model, usage: data.usage as Usage | undefined, httpStatus: res.status };
 }
 
+function normalizeGeminiModel(value: string) {
+  const normalized = value.trim().replace(/^models\//, "");
+  // Gemini 2.0 Flash is retired. Treat stale saved overrides as the current stable model.
+  return /^gemini-2\.0-flash(?:-|$)/i.test(normalized) ? "gemini-3.8-flash" : (normalized || "gemini-3.8-flash");
+}
+
 async function callGemini(apiKey: string, model: string, system: string, messages: Msg[]): Promise<AiResult> {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const contents = messages.filter((item) => item.role !== "system").map((item) => ({
-    role: item.role === "assistant" ? "model" : "user",
-    parts: [{ text: item.content }],
-  }));
-  const res = await fetch(url, {
+  // Interactions API stateless history: user_input and model_output steps.
+  // No conversation state is persisted by Google for this request.
+  const input = messages.filter((item) => item.role !== "system").map((item) => item.role === "assistant"
+    ? { type: "model_output", content: [{ type: "text", text: item.content }] }
+    : { type: "user_input", content: item.content });
+  const res = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents }),
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey,
+      "Api-Revision": "2026-05-20",
+    },
+    body: JSON.stringify({
+      model: normalizeGeminiModel(model),
+      system_instruction: system,
+      input,
+      store: false,
+      generation_config: { max_output_tokens: 2048 },
+    }),
     cache: "no-store",
     signal: AbortSignal.timeout(60_000),
   });
   const data = await responseJson(res);
   if (!res.ok) {
     const error = data.error as Record<string, unknown> | undefined;
-    throw new ProviderCallError(typeof error?.message === "string" ? error.message : `Gemini returned HTTP ${res.status}.`, res.status, "gemini");
+    throw new ProviderCallError(typeof error?.message === "string" ? error.message : "Gemini Interactions API returned HTTP " + res.status + ".", res.status, "gemini");
   }
-  const candidates = Array.isArray(data.candidates) ? data.candidates as Array<Record<string, unknown>> : [];
-  const candidateContent = (candidates[0]?.content || {}) as Record<string, unknown>;
-  const parts = Array.isArray(candidateContent.parts) ? candidateContent.parts as Array<Record<string, unknown>> : [];
-  const content = parts.map((part) => typeof part.text === "string" ? part.text : "").join("");
-  const usageMeta = data.usageMetadata as Record<string, unknown> | undefined;
-  const usage = usageMeta ? {
-    prompt_tokens: Number(usageMeta.promptTokenCount || 0),
-    completion_tokens: Number(usageMeta.candidatesTokenCount || 0),
-    total_tokens: Number(usageMeta.totalTokenCount || 0),
-  } : undefined;
-  return { content, provider: "gemini", model, usage, httpStatus: res.status };
-}
 
+  const outputText = typeof data.output_text === "string" ? data.output_text : "";
+  const steps = Array.isArray(data.steps) ? data.steps as Array<Record<string, unknown>> : [];
+  const content = outputText || steps
+    .filter((step) => step.type === "model_output")
+    .flatMap((step) => Array.isArray(step.content) ? step.content as Array<Record<string, unknown>> : [])
+    .map((part) => typeof part.text === "string" ? part.text : "")
+    .join("");
+  if (!content.trim()) {
+    throw new ProviderCallError("Gemini completed the request but returned no text output.", 502, "gemini");
+  }
+  const usageMeta = data.usage as Record<string, unknown> | undefined;
+  const usage = usageMeta ? {
+    prompt_tokens: Number(usageMeta.total_input_tokens || usageMeta.input_tokens || 0),
+    completion_tokens: Number(usageMeta.total_output_tokens || usageMeta.output_tokens || 0),
+    total_tokens: Number(usageMeta.total_tokens || 0),
+  } : undefined;
+  return { content, provider: "gemini", model: normalizeGeminiModel(model), usage, httpStatus: res.status };
+}
 function envKey(provider: string): string {
   if (provider === "anthropic") return process.env.ANTHROPIC_API_KEY || "";
   if (provider === "gemini") return process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY || "";
@@ -256,10 +278,10 @@ export async function POST(req: NextRequest) {
 
     selectedProvider = chosen.provider;
     const compatible = COMPAT[chosen.provider];
-    selectedModel = modelOverride || (chosen.provider === "anthropic"
-      ? process.env.ANTHROPIC_MODEL || "claude-3-5-haiku-latest"
-      : chosen.provider === "gemini"
-        ? process.env.GEMINI_MODEL || "gemini-2.0-flash"
+    selectedModel = chosen.provider === "gemini"
+      ? normalizeGeminiModel(modelOverride || process.env.GEMINI_MODEL || "gemini-3.8-flash")
+      : modelOverride || (chosen.provider === "anthropic"
+        ? process.env.ANTHROPIC_MODEL || "claude-3-5-haiku-latest"
         : compatible?.model || "unknown");
 
     try {
