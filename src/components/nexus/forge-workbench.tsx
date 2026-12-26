@@ -329,7 +329,12 @@ export function ForgeWorkbench() {
           name: String(exercise.name || "Exercise").slice(0, 80),
           bodyParts: Array.isArray(exercise.bodyParts) ? exercise.bodyParts.slice(0, 8) : [],
           targetMuscles: Array.isArray(exercise.targetMuscles) ? exercise.targetMuscles.slice(0, 8) : [],
-          sets: (Array.isArray(exercise.sets) ? exercise.sets : []).slice(0, 5).map((set: any) => ({
+          progressWeightUnit: String(exercise.progressWeightUnit || ""),
+          progress: (Array.isArray(exercise.progress) ? exercise.progress : []).slice(-6).map((point: any) => ({
+            date: point.date || null, bestWeight: point.bestWeight ?? null,
+            bestReps: point.bestReps ?? null, bestVolume: point.bestVolume ?? null,
+          })),
+          sets: (Array.isArray(exercise.sets) ? exercise.sets : []).slice(0, 4).map((set: any) => ({
             weight: set.weight ?? null, reps: set.reps ?? null, rir: set.rir ?? null,
             completed: set.completed ?? null,
           })),
