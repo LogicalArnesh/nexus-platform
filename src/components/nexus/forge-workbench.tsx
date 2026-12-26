@@ -1,0 +1,335 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from "react";
+import Link from "next/link";
+import { Activity, BarChart3, CalendarDays, ChevronLeft, ChevronRight, Download, Dumbbell, FileUp, HeartPulse, Loader2, Mail, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+
+type ForgePayload = {
+  date: string; type: "workout" | "rest"; category: "strength" | "cardio" | "hybrid" | "other" | "rest";
+  durationMinutes: number; volumeKg?: number; distanceKm?: number; sleepQuality: number; energy: number;
+  notes: string; source: "manual" | "import";
+};
+type ForgeEntry = { id: string; name: string; summary: string; payload: ForgePayload; created_at: string };
+type View = "overview" | "activity" | "progress" | "calendar" | "log" | "connections";
+const panel = "rounded-2xl border border-slate-700/70 bg-slate-900/65 p-4 sm:p-5";
+const field = "w-full rounded-xl border border-slate-700/80 bg-slate-950/70 px-3 py-2.5 text-sm text-slate-100 outline-none focus:border-emerald-400/60 focus:ring-2 focus:ring-emerald-400/10";
+const primary = "inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-300/25 bg-emerald-300/10 px-3.5 py-2.5 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-300/15 disabled:cursor-not-allowed disabled:opacity-50";
+const secondary = "inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700 px-3.5 py-2.5 text-sm font-medium text-slate-300 transition hover:border-slate-500 hover:text-white disabled:opacity-50";
+
+function localDate(value = new Date()) {
+  const year = value.getFullYear(), month = String(value.getMonth() + 1).padStart(2, "0"), day = String(value.getDate()).padStart(2, "0");
+  return year + "-" + month + "-" + day;
+}
+function dateFromKey(value: string) { return new Date(value + "T12:00:00"); }
+function validPayload(value: unknown): value is ForgePayload {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Partial<ForgePayload>;
+  return typeof item.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.date)
+    && (item.type === "workout" || item.type === "rest")
+    && typeof item.sleepQuality === "number" && typeof item.energy === "number";
+}
+function numberInRange(value: string, min: number, max: number) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? Math.max(min, Math.min(max, parsed)) : 0;
+}
+function prettyDate(value: string) {
+  return dateFromKey(value).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+export function ForgeWorkbench() {
+  const [entries, setEntries] = useState<ForgeEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [view, setView] = useState<View>("overview");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState<"ai" | "email" | "import" | "">("");
+  const [reflection, setReflection] = useState("");
+  const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+  const [filter, setFilter] = useState<"all" | "workout" | "rest">("all");
+  const [search, setSearch] = useState("");
+  const [form, setForm] = useState({
+    date: localDate(), type: "workout" as "workout" | "rest", title: "",
+    category: "strength" as ForgePayload["category"], duration: "", volume: "", distance: "",
+    sleep: "7", energy: "7", notes: "",
+  });
+
+  const refresh = useCallback(async () => {
+    setLoading(true); setError("");
+    try {
+      const response = await fetch("/api/nexus/projects?module=forge", { cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not load Forge records.");
+      const rows = Array.isArray(data.projects) ? data.projects : [];
+      const parsed: ForgeEntry[] = rows.filter((row: any) => validPayload(row.payload)).map((row: any) => ({
+        id: String(row.id), name: String(row.name || "Activity"), summary: String(row.summary || ""),
+        payload: row.payload as ForgePayload, created_at: String(row.created_at || ""),
+      }));
+      setEntries(parsed.sort((a, b) => b.payload.date.localeCompare(a.payload.date) || b.created_at.localeCompare(a.created_at)));
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not load Forge records."); }
+    finally { setLoading(false); }
+  }, []);
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const today = localDate();
+  const last7Start = localDate(new Date(Date.now() - 6 * 86400000));
+  const last7 = useMemo(() => entries.filter((entry) => entry.payload.date >= last7Start && entry.payload.date <= today), [entries, last7Start, today]);
+  const workouts = entries.filter((entry) => entry.payload.type === "workout");
+  const rests = entries.filter((entry) => entry.payload.type === "rest");
+  const weeklyMinutes = last7.filter((entry) => entry.payload.type === "workout").reduce((sum, entry) => sum + entry.payload.durationMinutes, 0);
+  const daysLogged = new Set(last7.map((entry) => entry.payload.date)).size;
+  const avgSleep = last7.length ? (last7.reduce((sum, entry) => sum + entry.payload.sleepQuality, 0) / last7.length).toFixed(1) : "—";
+  const avgEnergy = last7.length ? (last7.reduce((sum, entry) => sum + entry.payload.energy, 0) / last7.length).toFixed(1) : "—";
+  const recent = entries.slice(0, 8);
+  const visibleEntries = useMemo(() => entries.filter((entry) => {
+    const matchesType = filter === "all" || entry.payload.type === filter;
+    const needle = search.trim().toLowerCase();
+    const matchesSearch = !needle || (entry.name + " " + entry.payload.notes + " " + entry.payload.category).toLowerCase().includes(needle);
+    return matchesType && matchesSearch;
+  }), [entries, filter, search]);
+
+  const weeklyChart = useMemo(() => Array.from({ length: 6 }, (_, index) => {
+    const start = new Date(); start.setDate(start.getDate() - start.getDay() - (5 - index) * 7);
+    const startKey = localDate(start), end = new Date(start); end.setDate(end.getDate() + 6);
+    const endKey = localDate(end);
+    const selected = entries.filter((entry) => entry.payload.type === "workout" && entry.payload.date >= startKey && entry.payload.date <= endKey);
+    return { week: start.toLocaleDateString(undefined, { day: "numeric", month: "short" }), minutes: selected.reduce((sum, entry) => sum + entry.payload.durationMinutes, 0), sessions: selected.length };
+  }), [entries]);
+  const dailyChart = useMemo(() => Array.from({ length: 14 }, (_, index) => {
+    const date = new Date(); date.setDate(date.getDate() - (13 - index));
+    const key = localDate(date), selected = entries.filter((entry) => entry.payload.date === key);
+    return {
+      day: date.toLocaleDateString(undefined, { day: "numeric", month: "short" }),
+      sleep: selected.length ? selected.reduce((sum, entry) => sum + entry.payload.sleepQuality, 0) / selected.length : null,
+      energy: selected.length ? selected.reduce((sum, entry) => sum + entry.payload.energy, 0) / selected.length : null,
+    };
+  }), [entries]);
+  const calendarCells = useMemo(() => {
+    const offset = new Date(month.getFullYear(), month.getMonth(), 1).getDay();
+    const count = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+    return Array.from({ length: Math.ceil((offset + count) / 7) * 7 }, (_, index) => {
+      const day = index - offset + 1;
+      return day < 1 || day > count ? null : localDate(new Date(month.getFullYear(), month.getMonth(), day));
+    });
+  }, [month]);
+
+  async function saveEntry() {
+    setSaving(true); setError(""); setNotice("");
+    try {
+      if (!form.date || !/^\d{4}-\d{2}-\d{2}$/.test(form.date)) throw new Error("Choose a valid date.");
+      const title = form.type === "rest" ? "Rest / recovery" : form.title.trim();
+      if (!title) throw new Error("Add an activity name.");
+      const payload: ForgePayload = {
+        date: form.date, type: form.type, category: form.type === "rest" ? "rest" : form.category,
+        durationMinutes: form.type === "rest" ? 0 : numberInRange(form.duration, 0, 1440),
+        volumeKg: form.type === "workout" && form.category === "strength" && form.volume ? numberInRange(form.volume, 0, 1000000) : undefined,
+        distanceKm: form.type === "workout" && form.category === "cardio" && form.distance ? numberInRange(form.distance, 0, 10000) : undefined,
+        sleepQuality: numberInRange(form.sleep, 1, 10), energy: numberInRange(form.energy, 1, 10),
+        notes: form.notes.trim().slice(0, 1200), source: "manual",
+      };
+      const response = await fetch("/api/nexus/projects", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ module: "forge", name: title.slice(0, 120), summary: payload.date + " · " + payload.category + " · " + payload.durationMinutes + " min", payload }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not save the entry.");
+      setNotice("Entry saved to your private NEXUS account.");
+      setForm({ date: localDate(), type: "workout", title: "", category: "strength", duration: "", volume: "", distance: "", sleep: "7", energy: "7", notes: "" });
+      setView("overview"); await refresh();
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not save the entry."); }
+    finally { setSaving(false); }
+  }
+
+  async function deleteEntry(entry: ForgeEntry) {
+    if (!window.confirm("Delete this activity entry?")) return;
+    const response = await fetch("/api/nexus/projects?id=" + encodeURIComponent(entry.id), { method: "DELETE" });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) { setError(data.error || "Could not delete the entry."); return; }
+    setEntries((current) => current.filter((item) => item.id !== entry.id));
+  }
+
+  function exportData() {
+    const blob = new Blob([JSON.stringify({ app: "Forge", version: 1, exportedAt: new Date().toISOString(), entries: entries.map((entry) => ({ name: entry.name, payload: entry.payload })) }, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob), anchor = document.createElement("a");
+    anchor.href = url; anchor.download = "forge-activity-backup.json"; anchor.click(); URL.revokeObjectURL(url);
+  }
+  async function importData(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]; event.target.value = ""; if (!file) return;
+    setBusy("import"); setError(""); setNotice("");
+    try {
+      const parsed = JSON.parse(await file.text());
+      let source: Array<{ name?: unknown; payload?: unknown }>;
+      if (Array.isArray(parsed.workouts)) {
+        source = parsed.workouts.map((workout: any) => ({
+          name: String(workout.title || "Imported activity"),
+          payload: {
+            date: String(workout.date || ""),
+            type: workout.type === "rest" ? "rest" : "workout",
+            category: workout.type === "rest" ? "rest" : (["strength", "cardio", "hybrid", "other"].includes(workout.category) ? workout.category : "other"),
+            durationMinutes: Number(workout.duration) || 0,
+            volumeKg: workout.category === "strength" && Number(workout.volume) ? Number(workout.volume) : undefined,
+            distanceKm: workout.category === "cardio" && Number(workout.volume) ? Number(workout.volume) : undefined,
+            sleepQuality: Math.max(1, Math.min(10, Number(workout.sleep) || 7)),
+            energy: Math.max(1, Math.min(10, 11 - (Number(workout.fatigue) || 5))),
+            notes: String(workout.notes || ""), source: "import",
+          },
+        }));
+      } else source = Array.isArray(parsed) ? parsed : parsed.entries;
+      if (!Array.isArray(source) || source.length > 100) throw new Error("Choose a Forge backup with up to 100 entries.");
+      let imported = 0;
+      for (const row of source) {
+        if (!validPayload(row?.payload)) continue;
+        const payload = { ...row.payload, source: "import" };
+        const response = await fetch("/api/nexus/projects", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ module: "forge", name: String(row.name || "Imported activity").slice(0, 120), summary: payload.date + " · imported", payload }),
+        });
+        if (!response.ok) throw new Error("Import stopped after " + imported + " entries.");
+        imported += 1;
+      }
+      setNotice("Imported " + imported + " entries."); await refresh();
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not import this file."); }
+    finally { setBusy(""); }
+  }
+
+  async function generateReflection() {
+    setBusy("ai"); setError(""); setReflection(""); setNotice("");
+    try {
+      const context = entries.slice(0, 30).map((entry) => ({
+        date: entry.payload.date, type: entry.payload.type, category: entry.payload.category,
+        durationMinutes: entry.payload.durationMinutes, sleepQuality: entry.payload.sleepQuality,
+        energy: entry.payload.energy, notes: entry.payload.notes,
+      }));
+      if (!context.length) throw new Error("Log a few activities first.");
+      const response = await fetch("/api/ai/chat", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: "auto", agentId: "researcher", useCase: "Forge activity journal reflection",
+          messages: [{ role: "user", content:
+            "Summarize only patterns visible in this personal activity journal: activity consistency, logged rest days, and the user's own sleep-quality and energy ratings. Do not diagnose, calculate a medical readiness score, prescribe a training schedule or workout intensity, or discuss weight, calories, or body appearance. State that the summary is not medical advice. If notes mention pain, illness, dizziness, or significant fatigue, suggest discussing it with a trusted adult or qualified health professional. Keep the answer calm and non-judgmental. Data: " + JSON.stringify(context)
+          }],
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.configured) throw new Error(data.error || data.content || "No configured AI provider responded.");
+      setReflection(String(data.content || "No reflection returned."));
+      setNotice("AI reflection generated using " + (data.provider || "your configured provider") + ".");
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not generate a reflection."); }
+    finally { setBusy(""); }
+  }
+  async function emailReport() {
+    setBusy("email"); setError(""); setNotice("");
+    try {
+      const response = await fetch("/api/forge/report", { method: "POST" }), data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not send the report.");
+      setNotice("Report accepted by " + data.provider + " and addressed to your NEXUS account email.");
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not send the report."); }
+    finally { setBusy(""); }
+  }
+
+  const nav: { id: View; label: string; icon: typeof Activity }[] = [
+    { id: "overview", label: "Overview", icon: Activity }, { id: "activity", label: "Activity", icon: Dumbbell },
+    { id: "progress", label: "Progress", icon: BarChart3 }, { id: "calendar", label: "Calendar", icon: CalendarDays },
+    { id: "log", label: "Log entry", icon: Plus }, { id: "connections", label: "Connections", icon: HeartPulse },
+  ];
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-6 animate-enter">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-2">
+          <Link href="/dashboard/apps" className="text-xs text-slate-500 hover:text-emerald-200">← All mini-apps</Link>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-emerald-300">Fitness & activity journal · NEXUS workbench</p>
+          <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">FORGE <span className="text-lg font-medium text-emerald-300">Fitness Intelligence</span></h1>
+          <p className="max-w-3xl text-sm leading-6 text-slate-400">A private place to record activities, rest, sleep check-ins and progress. No Bluetooth pairing or external account is required for manual logs.</p>
+        </div>
+        <div className="flex flex-wrap gap-2"><button className={secondary} onClick={() => void refresh()} disabled={loading}><RefreshCw className={"h-4 w-4 " + (loading ? "animate-spin" : "")} />Refresh</button><button className={primary} onClick={() => setView("log")}><Plus className="h-4 w-4" />Log entry</button></div>
+      </div>
+      <nav className="flex gap-1 overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/60 p-1">
+        {nav.map((item) => { const Icon = item.icon; return <button key={item.id} onClick={() => setView(item.id)} className={"inline-flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition " + (view === item.id ? "bg-emerald-300/10 text-emerald-100" : "text-slate-500 hover:text-white")}><Icon className="h-3.5 w-3.5" />{item.label}</button>; })}
+      </nav>
+      {error && <div role="alert" className="rounded-xl border border-rose-400/20 bg-rose-400/5 px-4 py-3 text-sm text-rose-200">{error}</div>}
+      {notice && <div role="status" className="rounded-xl border border-emerald-400/20 bg-emerald-400/5 px-4 py-3 text-sm text-emerald-200">{notice}</div>}
+      {loading && <div className="flex items-center gap-2 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" />Loading your private Forge records…</div>}
+
+      {view === "overview" && <>
+        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {[
+            { label: "Logged sessions · 7 days", value: last7.filter((entry) => entry.payload.type === "workout").length, note: "Entries you recorded" },
+            { label: "Active minutes · 7 days", value: weeklyMinutes, note: "From manual and imported logs" },
+            { label: "Rest entries · 7 days", value: last7.filter((entry) => entry.payload.type === "rest").length, note: "Days marked for rest" },
+            { label: "Days with a check-in", value: daysLogged, note: "Out of the last 7 days" },
+          ].map((card) => <article key={card.label} className={panel}><p className="text-[10px] uppercase tracking-[0.16em] text-slate-500">{card.label}</p><p className="mt-2 text-3xl font-bold tabular-nums text-white">{loading ? "—" : card.value}</p><p className="mt-1 text-xs text-slate-500">{card.note}</p></article>)}
+        </section>
+        <section className="grid gap-4 xl:grid-cols-[1.15fr_.85fr]">
+          <article className={panel + " bg-gradient-to-br from-emerald-400/10 via-cyan-400/5 to-transparent"}>
+            <div className="flex items-center gap-2 text-emerald-200"><HeartPulse className="h-4 w-4" /><p className="text-xs font-semibold uppercase tracking-[0.16em]">Weekly check-in snapshot</p></div>
+            <div className="mt-4 grid grid-cols-2 gap-4"><div><p className="text-xs text-slate-500">Average sleep rating</p><p className="mt-1 text-3xl font-semibold text-white">{avgSleep}<span className="ml-1 text-sm font-normal text-slate-500">/ 10</span></p></div><div><p className="text-xs text-slate-500">Average energy rating</p><p className="mt-1 text-3xl font-semibold text-white">{avgEnergy}<span className="ml-1 text-sm font-normal text-slate-500">/ 10</span></p></div></div>
+            <p className="mt-4 max-w-2xl text-xs leading-5 text-slate-400">These are averages of your own check-ins, not a medical or recovery score. Use them as journal context, not as a rule for whether you should exercise.</p>
+          </article>
+          <article className={panel}>
+            <div className="flex items-center justify-between gap-2"><h2 className="font-semibold text-white">NEXUS AI reflection</h2><Sparkles className="h-4 w-4 text-cyan-200" /></div>
+            <p className="mt-2 text-xs leading-5 text-slate-400">NEXUS AI can summarize patterns in your recent logs. Your entries are sent to the configured AI provider only when you press the button.</p>
+            <button className={primary + " mt-4"} onClick={() => void generateReflection()} disabled={busy !== "" || entries.length === 0}><Sparkles className="h-4 w-4" />{busy === "ai" ? "Generating…" : "Generate reflection"}</button>
+            {reflection && <div className="mt-4 max-h-72 overflow-auto whitespace-pre-wrap rounded-xl border border-slate-700 bg-slate-950/70 p-3 text-xs leading-5 text-slate-300">{reflection}</div>}
+          </article>
+        </section>
+        <section className="grid gap-4 xl:grid-cols-2">
+          <article className={panel}><div className="mb-4 flex items-center justify-between"><h2 className="font-semibold text-white">Activity minutes · 6 weeks</h2><BarChart3 className="h-4 w-4 text-emerald-300" /></div><div className="h-64"><ResponsiveContainer width="100%" height="100%"><BarChart data={weeklyChart}><CartesianGrid stroke="#1e293b" strokeDasharray="3 3" vertical={false} /><XAxis dataKey="week" stroke="#64748b" tick={{ fontSize: 11 }} /><YAxis stroke="#64748b" tick={{ fontSize: 11 }} /><Tooltip contentStyle={{ background: "#0b1220", border: "1px solid #334155", borderRadius: 12 }} /><Bar dataKey="minutes" name="Minutes" fill="#34d399" radius={[6, 6, 0, 0]} /></BarChart></ResponsiveContainer></div></article>
+          <article className={panel}><div className="mb-4 flex items-center justify-between"><h2 className="font-semibold text-white">Sleep & energy · 14 days</h2><HeartPulse className="h-4 w-4 text-cyan-300" /></div><div className="h-64"><ResponsiveContainer width="100%" height="100%"><LineChart data={dailyChart}><CartesianGrid stroke="#1e293b" strokeDasharray="3 3" vertical={false} /><XAxis dataKey="day" stroke="#64748b" tick={{ fontSize: 10 }} /><YAxis domain={[0, 10]} stroke="#64748b" tick={{ fontSize: 11 }} /><Tooltip contentStyle={{ background: "#0b1220", border: "1px solid #334155", borderRadius: 12 }} /><Line type="monotone" dataKey="sleep" name="Sleep rating" stroke="#22d3ee" strokeWidth={2} connectNulls dot={false} /><Line type="monotone" dataKey="energy" name="Energy rating" stroke="#a78bfa" strokeWidth={2} connectNulls dot={false} /></LineChart></ResponsiveContainer></div></article>
+        </section>
+        <section className={panel}><div className="mb-4 flex items-center justify-between gap-2"><h2 className="font-semibold text-white">Recent activity</h2><button className="text-xs text-emerald-200 hover:underline" onClick={() => setView("activity")}>View all →</button></div>
+          {recent.length ? <div className="divide-y divide-slate-800">{recent.map((entry) => <div key={entry.id} className="flex items-center justify-between gap-3 py-3"><div className="min-w-0"><p className="truncate text-sm font-medium text-slate-100">{entry.payload.type === "rest" ? "Rest / recovery" : entry.name}</p><p className="mt-1 text-[11px] text-slate-500">{prettyDate(entry.payload.date)} · {entry.payload.category}</p></div><span className="shrink-0 text-xs text-slate-400">{entry.payload.durationMinutes ? entry.payload.durationMinutes + " min" : entry.payload.type === "rest" ? "Rest" : "Logged"}</span></div>)}</div> : <p className="text-sm text-slate-500">No activity entries yet. Add your first manual check-in.</p>}
+        </section>
+      </>}
+
+      {view === "log" && <section className={panel + " mx-auto max-w-3xl"}>
+        <div className="mb-5"><h2 className="text-xl font-semibold text-white">Log activity or rest</h2><p className="mt-1 text-xs text-slate-500">Enter Samsung Watch sleep information manually. Forge does not connect to the watch over Bluetooth.</p></div>
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2"><label className="text-xs text-slate-400">Entry type<select className={field + " mt-1"} value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as "workout" | "rest" })}><option value="workout">Activity / workout</option><option value="rest">Rest / recovery day</option></select></label><label className="text-xs text-slate-400">Date<input type="date" className={field + " mt-1"} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></label></div>
+          {form.type === "workout" && <>
+            <label className="block text-xs text-slate-400">Activity name<input className={field + " mt-1"} maxLength={120} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="e.g. Football practice, cycling, strength session" /></label>
+            <div className="grid gap-3 sm:grid-cols-2"><label className="text-xs text-slate-400">Category<select className={field + " mt-1"} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value as ForgePayload["category"] })}><option value="strength">Strength</option><option value="cardio">Cardio / running</option><option value="hybrid">Hybrid</option><option value="other">Other sport / activity</option></select></label><label className="text-xs text-slate-400">Duration (minutes)<input type="number" min="0" max="1440" className={field + " mt-1"} value={form.duration} onChange={(e) => setForm({ ...form, duration: e.target.value })} placeholder="Optional" /></label></div>
+            {form.category === "strength" && <label className="block text-xs text-slate-400">Session volume (kg, optional)<input type="number" min="0" max="1000000" className={field + " mt-1"} value={form.volume} onChange={(e) => setForm({ ...form, volume: e.target.value })} placeholder="Optional" /></label>}
+            {form.category === "cardio" && <label className="block text-xs text-slate-400">Distance (km, optional)<input type="number" min="0" max="10000" step="0.1" className={field + " mt-1"} value={form.distance} onChange={(e) => setForm({ ...form, distance: e.target.value })} placeholder="Optional" /></label>}
+          </>}
+          <div className="grid gap-4 sm:grid-cols-2"><label className="text-xs text-slate-400">Sleep quality · self rating <span className="block text-slate-600">1 = low · 10 = high</span><input type="range" min="1" max="10" className="mt-3 w-full accent-cyan-400" value={form.sleep} onChange={(e) => setForm({ ...form, sleep: e.target.value })} /><span className="text-sm font-semibold text-cyan-200">{form.sleep}/10</span></label><label className="text-xs text-slate-400">Energy · self rating <span className="block text-slate-600">1 = low · 10 = high</span><input type="range" min="1" max="10" className="mt-3 w-full accent-emerald-400" value={form.energy} onChange={(e) => setForm({ ...form, energy: e.target.value })} /><span className="text-sm font-semibold text-emerald-200">{form.energy}/10</span></label></div>
+          <label className="block text-xs text-slate-400">Notes (optional)<textarea className={field + " mt-1 min-h-24"} maxLength={1200} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Anything you want to remember about this day…" /></label>
+          <button className={primary + " w-full"} onClick={() => void saveEntry()} disabled={saving}>{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}{saving ? "Saving…" : "Save entry"}</button>
+        </div>
+      </section>}
+
+      {view === "activity" && <section className={panel}>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold text-white">Activity history</h2><p className="mt-1 text-xs text-slate-500">{entries.length} saved entries · newest first</p></div><div className="flex flex-wrap gap-2"><select className={field + " w-auto"} value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)}><option value="all">All entries</option><option value="workout">Activities</option><option value="rest">Rest days</option></select><input className={field + " w-40"} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search…" /></div></div>
+        <div className="divide-y divide-slate-800">{visibleEntries.map((entry) => <article key={entry.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div className="min-w-0 flex-1"><p className="font-medium text-slate-100">{entry.payload.type === "rest" ? "Rest / recovery" : entry.name}</p><p className="mt-1 text-xs text-slate-500">{prettyDate(entry.payload.date)} · {entry.payload.category} · sleep {entry.payload.sleepQuality}/10 · energy {entry.payload.energy}/10</p>{entry.payload.notes && <p className="mt-1 break-words text-xs text-slate-400">{entry.payload.notes}</p>}</div><div className="flex items-center gap-3"><div className="text-right text-xs text-slate-400">{entry.payload.durationMinutes ? entry.payload.durationMinutes + " min" : "—"}{entry.payload.volumeKg ? <p>{entry.payload.volumeKg} kg</p> : null}{entry.payload.distanceKm ? <p>{entry.payload.distanceKm} km</p> : null}</div><button title="Delete entry" aria-label="Delete entry" className="rounded-lg p-2 text-slate-600 hover:bg-rose-400/10 hover:text-rose-300" onClick={() => void deleteEntry(entry)}><Trash2 className="h-4 w-4" /></button></div></article>)}</div>
+        {!visibleEntries.length && <p className="py-8 text-center text-sm text-slate-500">No matching entries.</p>}
+      </section>}
+
+      {view === "progress" && <section className="grid gap-4 xl:grid-cols-2">
+        <article className={panel}><h2 className="mb-4 font-semibold text-white">Weekly activity minutes</h2><div className="h-72"><ResponsiveContainer width="100%" height="100%"><BarChart data={weeklyChart}><CartesianGrid stroke="#1e293b" strokeDasharray="3 3" vertical={false} /><XAxis dataKey="week" stroke="#64748b" /><YAxis stroke="#64748b" /><Tooltip contentStyle={{ background: "#0b1220", border: "1px solid #334155", borderRadius: 12 }} /><Bar dataKey="minutes" name="Minutes" fill="#34d399" radius={[6, 6, 0, 0]} /></BarChart></ResponsiveContainer></div></article>
+        <article className={panel}><h2 className="mb-4 font-semibold text-white">Logged sessions per week</h2><div className="h-72"><ResponsiveContainer width="100%" height="100%"><LineChart data={weeklyChart}><CartesianGrid stroke="#1e293b" strokeDasharray="3 3" vertical={false} /><XAxis dataKey="week" stroke="#64748b" /><YAxis allowDecimals={false} stroke="#64748b" /><Tooltip contentStyle={{ background: "#0b1220", border: "1px solid #334155", borderRadius: 12 }} /><Line dataKey="sessions" name="Sessions" stroke="#22d3ee" strokeWidth={2.5} dot={{ r: 3 }} /></LineChart></ResponsiveContainer></div></article>
+        <article className={panel + " xl:col-span-2"}><h2 className="mb-3 font-semibold text-white">Journal totals</h2><div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{[{ label: "Activities", value: workouts.length }, { label: "Rest entries", value: rests.length }, { label: "Logged minutes", value: workouts.reduce((sum, item) => sum + item.payload.durationMinutes, 0) }, { label: "Total entries", value: entries.length }].map((item) => <div key={item.label} className="rounded-xl border border-slate-800 bg-slate-950/50 p-3"><p className="text-[10px] uppercase tracking-wider text-slate-500">{item.label}</p><p className="mt-1 text-2xl font-semibold text-white">{item.value}</p></div>)}</div></article>
+      </section>}
+
+      {view === "calendar" && <section className={panel}>
+        <div className="mb-5 flex items-center justify-between gap-3"><div><h2 className="text-lg font-semibold text-white">Activity calendar</h2><p className="mt-1 text-xs text-slate-500">Select a day to start a log for that date.</p></div><div className="flex items-center gap-2"><button aria-label="Previous month" className={secondary} onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))}><ChevronLeft className="h-4 w-4" /></button><span className="min-w-32 text-center text-sm font-medium text-slate-200">{month.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</span><button aria-label="Next month" className={secondary} onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}><ChevronRight className="h-4 w-4" /></button></div></div>
+        <div className="grid grid-cols-7 gap-1.5">{["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day) => <div key={day} className="pb-2 text-center text-[10px] font-semibold uppercase tracking-wider text-slate-600">{day}</div>)}{calendarCells.map((key, index) => {
+          if (!key) return <div key={"empty-" + index} className="min-h-20 rounded-lg bg-slate-950/20 sm:min-h-24" />;
+          const dayEntries = entries.filter((entry) => entry.payload.date === key);
+          return <button key={key} onClick={() => { setForm((current) => ({ ...current, date: key })); setView("log"); }} className="min-h-20 rounded-lg border border-slate-800 bg-slate-950/40 p-2 text-left transition hover:border-emerald-400/30 sm:min-h-24"><span className={"text-xs " + (key === today ? "font-bold text-emerald-200" : "text-slate-400")}>{dateFromKey(key).getDate()}</span>{dayEntries.slice(0, 2).map((entry) => <span key={entry.id} className={"mt-1 block truncate rounded px-1 py-0.5 text-[9px] " + (entry.payload.type === "rest" ? "bg-cyan-400/10 text-cyan-200" : "bg-emerald-400/10 text-emerald-200")}>{entry.payload.type === "rest" ? "Rest" : entry.name}</span>)}{dayEntries.length > 2 && <span className="text-[9px] text-slate-500">+{dayEntries.length - 2} more</span>}</button>;
+        })}</div>
+      </section>}
+
+      {view === "connections" && <section className="grid gap-4 lg:grid-cols-2">
+        <article className={panel}><div className="flex items-center gap-3"><div className="rounded-xl bg-orange-400/10 p-3 text-orange-200"><Activity className="h-5 w-5" /></div><div><h2 className="font-semibold text-white">Strava</h2><p className="text-xs text-slate-500">Activity import</p></div></div><p className="mt-4 text-sm leading-6 text-slate-400">OAuth is not connected in this release. No Client ID or secret is requested or stored here. Manual entry and JSON import are available now.</p><a className="mt-3 inline-block text-xs text-cyan-200 hover:underline" href="https://www.strava.com/settings/api" target="_blank" rel="noreferrer">Strava API settings ↗</a></article>
+        <article className={panel}><div className="flex items-center gap-3"><div className="rounded-xl bg-violet-400/10 p-3 text-violet-200"><Dumbbell className="h-5 w-5" /></div><div><h2 className="font-semibold text-white">Lyfta</h2><p className="text-xs text-slate-500">Strength log import</p></div></div><p className="mt-4 text-sm leading-6 text-slate-400">The uploaded prototype calls Lyfta directly from the browser and stores the API key in localStorage. Forge does not repeat that pattern. Server-side credential handling and verified API documentation are needed before sync can be enabled.</p><a className="mt-3 inline-block text-xs text-cyan-200 hover:underline" href="https://my.lyfta.app/community/api" target="_blank" rel="noreferrer">Lyfta API page ↗</a></article>
+        <article className={panel + " lg:col-span-2"}><h2 className="font-semibold text-white">Samsung Watch</h2><p className="mt-2 text-sm leading-6 text-slate-400">Bluetooth pairing is not included. You can manually record sleep quality and energy in each log, alongside activities and rest days.</p></article>
+      </section>}
+
+      <section className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-4">
+        <div><p className="text-xs font-medium text-slate-300">Your data is tied to your signed-in NEXUS account.</p><p className="mt-1 text-[10px] text-slate-600">Up to 200 latest workspace entries are currently shown by the shared NEXUS workspace API.</p></div>
+        <div className="flex flex-wrap gap-2"><button className={secondary} onClick={exportData}><Download className="h-4 w-4" />Export JSON</button><label className={secondary + " cursor-pointer"}><FileUp className="h-4 w-4" />Import JSON<input type="file" accept=".json,application/json" onChange={(event) => void importData(event)} className="hidden" disabled={busy !== ""} /></label><button className={secondary} onClick={() => void emailReport()} disabled={busy !== ""}><Mail className="h-4 w-4" />{busy === "email" ? "Sending…" : "Email 7-day report"}</button></div>
+      </section>
+    </div>
+  );
+}

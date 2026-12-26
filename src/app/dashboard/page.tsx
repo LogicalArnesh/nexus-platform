@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Activity, ArrowUpRight, Grid3X3 } from "lucide-react";
+import { Activity, ArrowUpRight, Dumbbell, Grid3X3 } from "lucide-react";
 import { LiveStatsBar } from "@/components/dashboard/live-stats";
 import { DbStatusPill } from "@/components/landing/db-status";
 import { Button } from "@/components/ui/button";
@@ -40,8 +40,8 @@ export default function DashboardPage() {
       </div>
 
       <section className="rounded-2xl border border-emerald-400/15 bg-gradient-to-br from-emerald-400/10 via-cyan-400/5 to-transparent p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-emerald-300">NEXUS workbench suite</p><h2 className="mt-1 text-xl font-semibold text-white">Twelve focused apps. One workspace.</h2><p className="mt-1 text-xs text-slate-400">Operations, AI research, design, data, developer tools and productivity.</p></div><Link href="/dashboard/apps" className="inline-flex items-center gap-2 rounded-xl border border-emerald-300/25 bg-emerald-300/10 px-3.5 py-2.5 text-sm font-semibold text-emerald-100">Open mini-app studio <ArrowUpRight className="h-4 w-4" /></Link></div>
-        <div className="mt-4 flex flex-wrap gap-2"><Link href="/dashboard/control-room" className="inline-flex items-center gap-2 rounded-lg border border-cyan-400/20 bg-cyan-400/5 px-3 py-2 text-xs text-cyan-100"><Activity className="h-3.5 w-3.5" /> AI Control Room</Link><Link href="/dashboard/apps" className="inline-flex items-center gap-2 rounded-lg border border-emerald-400/20 bg-emerald-400/5 px-3 py-2 text-xs text-emerald-100"><Grid3X3 className="h-3.5 w-3.5" /> Module directory</Link></div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-emerald-300">NEXUS workbench suite</p><h2 className="mt-1 text-xl font-semibold text-white">Thirteen focused apps. One workspace.</h2><p className="mt-1 text-xs text-slate-400">Operations, AI research, design, data, developer tools and productivity.</p></div><Link href="/dashboard/apps" className="inline-flex items-center gap-2 rounded-xl border border-emerald-300/25 bg-emerald-300/10 px-3.5 py-2.5 text-sm font-semibold text-emerald-100">Open mini-app studio <ArrowUpRight className="h-4 w-4" /></Link></div>
+        <div className="mt-4 flex flex-wrap gap-2"><Link href="/dashboard/control-room" className="inline-flex items-center gap-2 rounded-lg border border-cyan-400/20 bg-cyan-400/5 px-3 py-2 text-xs text-cyan-100"><Activity className="h-3.5 w-3.5" /> AI Control Room</Link><Link href="/dashboard/apps" className="inline-flex items-center gap-2 rounded-lg border border-emerald-400/20 bg-emerald-400/5 px-3 py-2 text-xs text-emerald-100"><Grid3X3 className="h-3.5 w-3.5" /> Module directory</Link><Link href="/dashboard/apps/forge" className="inline-flex items-center gap-2 rounded-lg border border-cyan-400/20 bg-cyan-400/5 px-3 py-2 text-xs text-cyan-100"><Dumbbell className="h-3.5 w-3.5" /> Forge Fitness</Link></div>
       </section>
 
       <div className="grid gap-6 lg:grid-cols-2">
@@ -54,6 +54,7 @@ export default function DashboardPage() {
             <Link href="/workspace/demo/ai"><Button variant="outline" className="w-full">AI workspace</Button></Link>
             <Link href="/workspace/demo/communications"><Button variant="outline" className="w-full">Email / communications</Button></Link>
             <Link href="/settings/api-keys"><Button variant="outline" className="w-full">Provider keys</Button></Link>
+            <Link href="/dashboard/apps/forge"><Button variant="outline" className="w-full">Forge Fitness</Button></Link>
             <Link href="/usage"><Button variant="outline" className="w-full">Usage & PDF report</Button></Link>
             <Link href="/workspace/demo/team"><Button variant="outline" className="w-full">Team / gate staff</Button></Link>
           </div>

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import {
-  Activity, LayoutDashboard, Globe, GitBranch, Folder, BarChart3,
+  Activity, LayoutDashboard, Globe, GitBranch, Folder, BarChart3, Dumbbell,
   Code2, Database, Users, ShieldCheck, CalendarDays, MapPin,
   ArrowUpRight, Sparkles,
 } from "lucide-react";
@@ -13,6 +13,7 @@ const ICONS = {
   workflow: GitBranch,
   vault: Folder,
   "chart-no-axes-combined": BarChart3,
+  dumbbell: Dumbbell,
   "code-xml": Code2,
   database: Database,
   users: Users,
@@ -34,7 +35,7 @@ export default function AppsPage() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.22em] text-emerald-300">NEXUS Mini-apps</p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl">One platform. Twelve workbenches.</h1>
+          <h1 className="mt-2 text-3xl font-bold tracking-tight text-white sm:text-4xl">One platform. Thirteen workbenches.</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">
             Specialized workspaces for operations, design, research, developers, data and team delivery — all inside your NEXUS account.
           </p>
