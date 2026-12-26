@@ -171,11 +171,75 @@ export async function importForgeProviderActivities(userId: string, provider: Fo
   const db = getDb();
   let imported = 0;
   let skipped = 0;
+  let updated = 0;
+
   for (const item of items) {
     const externalId = String(item.externalId).slice(0, 160);
     if (!externalId) { skipped += 1; continue; }
     const payloadText = JSON.stringify(item.payload);
     if (payloadText.length > 30000) { skipped += 1; continue; }
+
+    // A re-sync must enrich previously imported rows as well; otherwise old records
+    // would never acquire the newly available Lyfta image and muscle metadata.
+    const existing = await db.execute({
+      sql: "SELECT s.project_id, p.payload_json FROM forge_synced_activities s LEFT JOIN nexus_app_projects p ON p.id = s.project_id WHERE s.user_id = ? AND s.provider = ? AND s.external_id = ? LIMIT 1",
+      args: [userId, provider, externalId],
+    });
+    const existingRow = existing.rows[0];
+    if (existingRow) {
+      if (provider === "lyfta" && existingRow.payload_json) {
+        let previous: Record<string, any> = {};
+        try {
+          const parsed = JSON.parse(String(existingRow.payload_json));
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) previous = parsed;
+        } catch { /* replaced by the valid imported payload below */ }
+        const previousDetails = previous.providerDetails && typeof previous.providerDetails === "object"
+          ? previous.providerDetails as Record<string, any> : {};
+        const nextDetails = item.payload.providerDetails && typeof item.payload.providerDetails === "object"
+          ? item.payload.providerDetails as Record<string, any> : {};
+        const oldExercises = Array.isArray(previousDetails.exercises) ? previousDetails.exercises as Array<Record<string, any>> : [];
+        const nextExercises = Array.isArray(nextDetails.exercises) ? nextDetails.exercises as Array<Record<string, any>> : [];
+        const oldByKey = new Map<string, Record<string, any>>();
+        for (const exercise of oldExercises) {
+          const key = String(exercise.exerciseId || exercise.name || "").toLowerCase();
+          if (key) oldByKey.set(key, exercise);
+        }
+        const mergedExercises = nextExercises.map((exercise) => {
+          const key = String(exercise.exerciseId || exercise.name || "").toLowerCase();
+          const old = oldByKey.get(key) || {};
+          return {
+            ...old,
+            ...exercise,
+            imageUrl: typeof exercise.imageUrl === "string" && exercise.imageUrl ? exercise.imageUrl : (old.imageUrl || null),
+            bodyParts: Array.isArray(exercise.bodyParts) && exercise.bodyParts.length ? exercise.bodyParts : (old.bodyParts || []),
+            targetMuscles: Array.isArray(exercise.targetMuscles) && exercise.targetMuscles.length ? exercise.targetMuscles : (old.targetMuscles || []),
+            synergistMuscles: Array.isArray(exercise.synergistMuscles) && exercise.synergistMuscles.length ? exercise.synergistMuscles : (old.synergistMuscles || []),
+            sets: Array.isArray(exercise.sets) && exercise.sets.length ? exercise.sets : (old.sets || []),
+          };
+        });
+        const nextKeys = new Set(nextExercises.map((exercise) => String(exercise.exerciseId || exercise.name || "").toLowerCase()));
+        const mergedDetails = {
+          ...previousDetails,
+          ...nextDetails,
+          exercises: [...mergedExercises, ...oldExercises.filter((exercise) => {
+            const key = String(exercise.exerciseId || exercise.name || "").toLowerCase();
+            return key && !nextKeys.has(key);
+          })],
+        };
+        const mergedPayload = { ...previous, ...item.payload, providerDetails: mergedDetails };
+        const mergedText = JSON.stringify(mergedPayload);
+        if (mergedText.length <= 30000 && mergedText !== String(existingRow.payload_json)) {
+          await db.execute({
+            sql: "UPDATE nexus_app_projects SET name = ?, summary = ?, payload_json = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND user_id = ?",
+            args: [item.name.slice(0, 120), item.summary.slice(0, 600), mergedText, String(existingRow.project_id), userId],
+          });
+          updated += 1;
+        }
+      }
+      skipped += 1;
+      continue;
+    }
+
     const projectId = generateId("npr");
     const results = await db.batch([
       {
@@ -190,5 +254,5 @@ export async function importForgeProviderActivities(userId: string, provider: Fo
     if (Number(results[1]?.rowsAffected || 0) > 0) imported += 1;
     else skipped += 1;
   }
-  return { imported, skipped };
+  return { imported, skipped, updated };
 }
