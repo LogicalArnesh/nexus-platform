@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getUserFromSessionToken } from "@/lib/auth/service";
-import { importForgeProviderActivities, loadLyftaApiKey } from "@/lib/forge/integrations";
+import { importForgeProviderActivities, loadLyftaApiKey, loadLyftaExerciseCatalog, saveLyftaExerciseCatalog } from "@/lib/forge/integrations";
 
 const requestSchema = z.object({ page: z.number().int().min(1).max(100).default(1) });
 
@@ -96,12 +96,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: message }, { status });
     }
 
-    // Fetch Lyfta's performed-exercise catalog once at the start of a sync.
-    // Workout records themselves also contain exercise_image, so thumbnails still
-    // import on later pages even when this catalog lookup is unavailable.
-    const exerciseIndex = new Map<string, any>();
+    // Refresh Lyfta's performed-exercise catalog on page 1 and cache it per user.
+    // Later workout pages reuse this cached catalog, so older exercises keep their
+    // images/body-part/muscle labels without refetching the catalog on every page.
     if (parsed.data.page === 1) {
       try {
+        const catalogExercises: Array<Record<string, unknown>> = [];
         for (let catalogPage = 1; catalogPage <= 5; catalogPage += 1) {
           const catalogUrl = new URL("https://my.lyfta.app/api/v1/exercises");
           catalogUrl.searchParams.set("limit", "100");
@@ -115,14 +115,17 @@ export async function POST(request: NextRequest) {
           const catalog = await catalogResponse.json().catch(() => ({}));
           const exercises = Array.isArray(catalog?.exercises) ? catalog.exercises : [];
           for (const exercise of exercises) {
-            if (exercise?.id != null) exerciseIndex.set(String(exercise.id), exercise);
+            if (exercise?.id != null) catalogExercises.push(exercise as Record<string, unknown>);
           }
           if (exercises.length < 100 || (Number(catalog.total_pages) > 0 && catalogPage >= Number(catalog.total_pages))) break;
         }
+        if (catalogExercises.length) await saveLyftaExerciseCatalog(user.id, catalogExercises);
       } catch (catalogError) {
-        console.warn("[api/forge/lyfta/sync] Exercise metadata unavailable; importing workout images and records without muscle tags.", catalogError);
+        console.warn("[api/forge/lyfta/sync] Exercise metadata refresh failed; using the previous catalog cache.", catalogError);
       }
     }
+    const catalogRows = await loadLyftaExerciseCatalog(user.id);
+    const exerciseIndex = new Map<string, any>(catalogRows.map((exercise) => [String(exercise.id), exercise]));
 
     const workouts = Array.isArray(data.workouts) ? data.workouts : [];
 
