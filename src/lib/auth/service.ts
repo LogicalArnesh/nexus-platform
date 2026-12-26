@@ -285,7 +285,8 @@ export async function requestPasswordReset(
 
   const productionHost = process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.NEXT_PUBLIC_APP_URL || "nexusai-three-mauve.vercel.app";
   const base = productionHost.startsWith("http") ? productionHost : `https://${productionHost}`;
-  const resetUrl = `${base.replace(/\\/+$/, "")}/auth/reset-password?token=${encodeURIComponent(raw)}`;
+  const cleanBase = base.endsWith("/") ? base.slice(0, -1) : base;
+  const resetUrl = `${cleanBase}/auth/reset-password?token=${encodeURIComponent(raw)}`;
   const delivery = await sendEmail({
     to: normalized,
     subject: "Reset your NEXUS password",
