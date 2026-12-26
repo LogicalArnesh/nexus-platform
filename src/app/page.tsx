@@ -15,6 +15,7 @@ export default function HomePage() {
           </Link>
           <div className="flex items-center gap-3">
             <DbStatusPill />
+            <Link href="/dropbox" className="rounded-xl border border-cyan-300/25 bg-cyan-300/10 px-3 py-2 text-sm font-semibold text-cyan-200 hover:bg-cyan-300/20">Dropbox</Link>
             <Link href="/auth/login" className="text-sm text-nexus-muted hover:text-white px-3 py-2">
               Sign in
             </Link>
@@ -63,6 +64,12 @@ export default function HomePage() {
               className="inline-flex items-center justify-center gap-2 h-12 px-8 rounded-xl border border-nexus-border hover:bg-nexus-card transition-colors"
             >
               Public events
+            </Link>
+            <Link
+              href="/dropbox"
+              className="inline-flex items-center justify-center gap-2 h-12 px-8 rounded-xl border border-cyan-300/35 bg-cyan-300/10 text-cyan-100 hover:bg-cyan-300/20 transition-colors"
+            >
+              <Shield className="h-4 w-4" /> Share files · no login
             </Link>
           </div>
         </div>
