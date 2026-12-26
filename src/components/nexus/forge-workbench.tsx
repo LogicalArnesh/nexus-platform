@@ -71,6 +71,7 @@ export function ForgeWorkbench() {
   const [lyftaPage, setLyftaPage] = useState(1);
   const [stravaPage, setStravaPage] = useState(1);
   const [syncSummary, setSyncSummary] = useState("");
+  const [selectedLyftaExerciseId, setSelectedLyftaExerciseId] = useState("");
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [filter, setFilter] = useState<"all" | "workout" | "rest">("all");
   const [search, setSearch] = useState("");
@@ -180,7 +181,11 @@ export function ForgeWorkbench() {
   }, [entries, today]);
 
   const lyftaExerciseCards = useMemo(() => {
-    const map = new Map<string, { name: string; imageUrl: string | null; bodyParts: string[]; targetMuscles: string[]; lastDate: string; sessions: Set<string> }>();
+    const map = new Map<string, {
+      key: string; name: string; imageUrl: string | null; bodyParts: string[]; targetMuscles: string[];
+      lastDate: string; sessions: Set<string>; progress: Array<{ date: string; bestWeight: number | null; bestReps: number | null; bestVolume: number | null; estimatedRm: number | null }>;
+      progressWeightUnit: string;
+    }>();
     for (const entry of entries) {
       if (entry.payload.provider !== "lyfta") continue;
       const details = entry.payload.providerDetails as Record<string, unknown> | undefined;
@@ -188,17 +193,34 @@ export function ForgeWorkbench() {
       for (const exercise of exercises) {
         const name = String(exercise.name || "Exercise");
         const key = String(exercise.exerciseId || name).toLowerCase();
-        const existing = map.get(key) || { name, imageUrl: null, bodyParts: [], targetMuscles: [], lastDate: "", sessions: new Set<string>() };
+        const existing = map.get(key) || {
+          key, name, imageUrl: null, bodyParts: [], targetMuscles: [], lastDate: "", sessions: new Set<string>(),
+          progress: [], progressWeightUnit: String(exercise.progressWeightUnit || details?.weightUnit || ""),
+        };
         if (isLyftaImageUrl(exercise.imageUrl)) existing.imageUrl = exercise.imageUrl;
         if (Array.isArray(exercise.bodyParts) && exercise.bodyParts.length) existing.bodyParts = exercise.bodyParts;
         if (Array.isArray(exercise.targetMuscles) && exercise.targetMuscles.length) existing.targetMuscles = exercise.targetMuscles;
+        if (Array.isArray(exercise.progress) && exercise.progress.length) {
+          existing.progress = exercise.progress.map((point: any) => ({
+            date: String(point.date || ""),
+            bestWeight: typeof point.bestWeight === "number" ? point.bestWeight : null,
+            bestReps: typeof point.bestReps === "number" ? point.bestReps : null,
+            bestVolume: typeof point.bestVolume === "number" ? point.bestVolume : null,
+            estimatedRm: typeof point.estimatedRm === "number" ? point.estimatedRm : null,
+          })).filter((point: any) => /^\\d{4}-\\d{2}-\\d{2}$/.test(point.date));
+          existing.progressWeightUnit = String(exercise.progressWeightUnit || existing.progressWeightUnit || "");
+        }
         existing.lastDate = existing.lastDate > entry.payload.date ? existing.lastDate : entry.payload.date;
         existing.sessions.add(entry.id);
         map.set(key, existing);
       }
     }
-    return Array.from(map.values()).sort((a, b) => b.lastDate.localeCompare(a.lastDate)).slice(0, 12);
+    return Array.from(map.values()).sort((a, b) => b.lastDate.localeCompare(a.lastDate));
   }, [entries]);
+  const selectedLyftaExercise = lyftaExerciseCards.find((exercise) => exercise.key === selectedLyftaExerciseId) || lyftaExerciseCards[0] || null;
+  const selectedLyftaProgress = useMemo(() => (selectedLyftaExercise?.progress || [])
+    .slice().sort((a, b) => a.date.localeCompare(b.date)), [selectedLyftaExercise]);
+  const maxMuscleExposure = Math.max(1, ...muscleExposure.map((item) => item.sessions));
   const dailyChart = useMemo(() => Array.from({ length: 14 }, (_, index) => {
     const date = new Date(); date.setDate(date.getDate() - (13 - index));
     const key = localDate(date), selected = entries.filter((entry) => entry.payload.date === key);
@@ -550,11 +572,27 @@ export function ForgeWorkbench() {
         <article className={panel + " xl:col-span-2"}><h2 className="mb-3 font-semibold text-white">Journal totals</h2><div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{[{ label: "Activities", value: workouts.length }, { label: "Rest entries", value: rests.length }, { label: "Logged minutes", value: workouts.reduce((sum, item) => sum + item.payload.durationMinutes, 0) }, { label: "Total entries", value: entries.length }].map((item) => <div key={item.label} className="rounded-xl border border-slate-800 bg-slate-950/50 p-3"><p className="text-[10px] uppercase tracking-wider text-slate-500">{item.label}</p><p className="mt-1 text-2xl font-semibold text-white">{item.value}</p></div>)}</div></article>
         <article className={panel + " xl:col-span-2"}>
           <div className="mb-4"><h2 className="font-semibold text-white">Lyfta body-part and muscle exposure</h2><p className="mt-1 text-xs leading-5 text-slate-500">Counts Lyfta-tagged body areas and target muscles, sessions, sets and time since the last recorded session. Time since exposure is not a healing, recovery or readiness score.</p></div>
-          {muscleExposure.length ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{muscleExposure.map((item) => <div key={item.name} className="rounded-xl border border-slate-800 bg-slate-950/50 p-3"><p className="font-medium text-slate-100">{item.name}</p><div className="mt-2 flex gap-4 text-xs text-slate-400"><span>{item.sessions} sessions</span><span>{item.sets} sets logged</span></div><p className="mt-1 text-[10px] text-slate-500">Last logged: {prettyDate(item.lastDate)} · {item.daysSinceLastLogged} day(s) since session</p>{item.exercises.length > 0 && <p className="mt-2 text-[10px] text-slate-500">{item.exercises.join(" · ")}</p>}</div>)}</div> : <p className="rounded-xl border border-slate-800 bg-slate-950/40 p-4 text-sm text-slate-400">No Lyfta muscle tags are available yet. Sync Lyfta workout history; areas appear when Lyfta provides exercise metadata.</p>}
+          {muscleExposure.length ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{muscleExposure.map((item) => <div key={item.name} className="rounded-xl border border-slate-800 bg-slate-950/50 p-3"><p className="font-medium text-slate-100">{item.name}</p><div className="mt-2 flex gap-4 text-xs text-slate-400"><span>{item.sessions} sessions</span><span>{item.sets} sets logged</span></div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-800"><div className="h-full rounded-full bg-cyan-400/80" style={{ width: Math.max(8, Math.round(item.sessions / maxMuscleExposure * 100)) + "%" }} /></div><p className="mt-1 text-[10px] text-slate-500">Last logged: {prettyDate(item.lastDate)} · {item.daysSinceLastLogged} day(s) since session</p>{item.exercises.length > 0 && <p className="mt-2 text-[10px] text-slate-500">{item.exercises.join(" · ")}</p>}</div>)}</div> : <p className="rounded-xl border border-slate-800 bg-slate-950/40 p-4 text-sm text-slate-400">No Lyfta muscle tags are available yet. Sync Lyfta workout history; areas appear when Lyfta provides exercise metadata.</p>}
           <p className="mt-3 text-[10px] leading-4 text-slate-500">Lyfta’s documented API does not provide a validated injury-healing or muscle-recovery status. This view only summarizes recorded exercise history and calendar gaps.</p>
           <div className="mt-6 border-t border-slate-800 pt-5">
+            <div className="mb-3"><h3 className="font-semibold text-white">Exercise performance history</h3><p className="mt-1 text-xs text-slate-500">Lyfta best-set history by date. This tracks recorded performance, not recovery or a recommendation to increase weight.</p></div>
+            {lyftaExerciseCards.length ? <>
+              <label className="mb-3 block max-w-md text-xs text-slate-400">Exercise<select className={field + " mt-1"} value={selectedLyftaExercise?.key || ""} onChange={(event) => setSelectedLyftaExerciseId(event.target.value)}>{lyftaExerciseCards.map((exercise) => <option key={exercise.key} value={exercise.key}>{exercise.name}</option>)}</select></label>
+              {selectedLyftaExercise && selectedLyftaProgress.length ? <div className="grid gap-4 lg:grid-cols-2">
+                <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3">
+                  <p className="mb-3 text-xs font-medium text-slate-300">Best set weight · {selectedLyftaExercise.progressWeightUnit || "unit not returned"}</p>
+                  <div className="h-56"><ResponsiveContainer width="100%" height="100%"><LineChart data={selectedLyftaProgress}><CartesianGrid stroke="#1e293b" strokeDasharray="3 3" vertical={false} /><XAxis dataKey="date" stroke="#64748b" tick={{ fontSize: 9 }} /><YAxis stroke="#64748b" tick={{ fontSize: 10 }} /><Tooltip contentStyle={{ background: "#0b1220", border: "1px solid #334155", borderRadius: 12 }} /><Line type="monotone" dataKey="bestWeight" name="Best set weight" stroke="#22d3ee" strokeWidth={2.5} connectNulls dot={{ r: 3 }} /></LineChart></ResponsiveContainer></div>
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-slate-950/40 p-3">
+                  <p className="mb-3 text-xs font-medium text-slate-300">Best set reps by date</p>
+                  <div className="h-56"><ResponsiveContainer width="100%" height="100%"><LineChart data={selectedLyftaProgress}><CartesianGrid stroke="#1e293b" strokeDasharray="3 3" vertical={false} /><XAxis dataKey="date" stroke="#64748b" tick={{ fontSize: 9 }} /><YAxis stroke="#64748b" tick={{ fontSize: 10 }} /><Tooltip contentStyle={{ background: "#0b1220", border: "1px solid #334155", borderRadius: 12 }} /><Line type="monotone" dataKey="bestReps" name="Best set reps" stroke="#a78bfa" strokeWidth={2.5} connectNulls dot={{ r: 3 }} /></LineChart></ResponsiveContainer></div>
+                </div>
+              </div> : <p className="rounded-xl border border-slate-800 bg-slate-950/40 p-4 text-sm text-slate-400">No dated best-set progress was returned for this exercise yet. Re-sync Lyfta to refresh progress records.</p>}
+            </> : <p className="rounded-xl border border-slate-800 bg-slate-950/40 p-4 text-sm text-slate-400">No Lyfta exercises available yet.</p>}
+          </div>
+          <div className="mt-6 border-t border-slate-800 pt-5">
             <div className="mb-3"><h3 className="font-semibold text-white">Lyfta exercise images</h3><p className="mt-1 text-xs text-slate-500">Images and body-part labels are taken from the exercise data returned by Lyfta.</p></div>
-            {lyftaExerciseCards.length ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{lyftaExerciseCards.map((exercise) => <div key={exercise.name} className="flex gap-3 rounded-xl border border-slate-800 bg-slate-950/50 p-3">{exercise.imageUrl ? <Image src={exercise.imageUrl} alt={exercise.name + " exercise demonstration"} width={92} height={92} unoptimized className="h-[92px] w-[92px] shrink-0 rounded-lg bg-slate-900 object-contain" /> : <div className="flex h-[92px] w-[92px] shrink-0 items-center justify-center rounded-lg bg-slate-900 text-[10px] text-slate-600">No image</div>}<div className="min-w-0"><p className="text-sm font-medium text-slate-100">{exercise.name}</p><p className="mt-1 text-[10px] text-slate-400">{[...exercise.bodyParts, ...exercise.targetMuscles].join(" · ") || "Muscle tags not returned"}</p><p className="mt-1 text-[10px] text-slate-500">{exercise.sessions.size} session(s) · last logged {prettyDate(exercise.lastDate)}</p></div></div>)}</div> : <p className="rounded-xl border border-slate-800 bg-slate-950/40 p-4 text-sm text-slate-400">No Lyfta exercise cards yet. Sync workouts to load exercise images and metadata.</p>}
+            {lyftaExerciseCards.length ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{lyftaExerciseCards.map((exercise) => <div key={exercise.key} className="flex gap-3 rounded-xl border border-slate-800 bg-slate-950/50 p-3">{exercise.imageUrl ? <Image src={exercise.imageUrl} alt={exercise.name + " exercise demonstration"} width={92} height={92} unoptimized className="h-[92px] w-[92px] shrink-0 rounded-lg bg-slate-900 object-contain" /> : <div className="flex h-[92px] w-[92px] shrink-0 items-center justify-center rounded-lg bg-slate-900 text-[10px] text-slate-600">No image</div>}<div className="min-w-0"><p className="text-sm font-medium text-slate-100">{exercise.name}</p><p className="mt-1 text-[10px] text-slate-400">{[...exercise.bodyParts, ...exercise.targetMuscles].join(" · ") || "Muscle tags not returned"}</p><p className="mt-1 text-[10px] text-slate-500">{exercise.sessions.size} session(s) · last logged {prettyDate(exercise.lastDate)}</p></div></div>)}</div> : <p className="rounded-xl border border-slate-800 bg-slate-950/40 p-4 text-sm text-slate-400">No Lyfta exercise cards yet. Sync workouts to load exercise images and metadata.</p>}
           </div>
         </article>
       </section>}
