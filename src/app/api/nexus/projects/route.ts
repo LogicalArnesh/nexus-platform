@@ -49,9 +49,10 @@ export async function GET(req: NextRequest) {
     if (module && !getNexusModule(module)) return noStore({ error: "Unknown NEXUS module." }, 400);
     await ensureProjectsSchema();
     const db = getDb();
+    const moduleLimit = module === "forge" ? 1000 : 200;
     const result = module
-      ? await db.execute({ sql: `SELECT * FROM nexus_app_projects WHERE user_id = ? AND module = ? ORDER BY updated_at DESC LIMIT 200`, args: [user.id, module] })
-      : await db.execute({ sql: `SELECT * FROM nexus_app_projects WHERE user_id = ? ORDER BY updated_at DESC LIMIT 200`, args: [user.id] });
+      ? await db.execute({ sql: `SELECT * FROM nexus_app_projects WHERE user_id = ? AND module = ? ORDER BY updated_at DESC LIMIT ${moduleLimit}`, args: [user.id, module] })
+      : await db.execute({ sql: "SELECT * FROM nexus_app_projects WHERE user_id = ? ORDER BY updated_at DESC LIMIT 200", args: [user.id] });
     const projects = result.rows.map((row) => {
       let payload: Record<string, unknown> = {};
       try {

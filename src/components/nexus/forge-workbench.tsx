@@ -2,16 +2,22 @@
 
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from "react";
 import Link from "next/link";
-import { Activity, BarChart3, CalendarDays, ChevronLeft, ChevronRight, Download, Dumbbell, FileUp, HeartPulse, Loader2, Mail, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { Activity, BarChart3, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Download, Dumbbell, ExternalLink, FileUp, HeartPulse, Loader2, Mail, Plus, RefreshCw, Sparkles, Trash2, Unplug } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 type ForgePayload = {
   date: string; type: "workout" | "rest"; category: "strength" | "cardio" | "hybrid" | "other" | "rest";
-  durationMinutes: number; volumeKg?: number; distanceKm?: number; sleepQuality: number; energy: number;
-  notes: string; source: "manual" | "import";
+  durationMinutes: number; volumeKg?: number; distanceKm?: number; sleepQuality: number | null; energy: number | null;
+  notes: string; source: "manual" | "import" | "lyfta" | "strava"; provider?: "lyfta" | "strava"; externalId?: string;
+  providerDetails?: Record<string, unknown>;
 };
 type ForgeEntry = { id: string; name: string; summary: string; payload: ForgePayload; created_at: string };
 type View = "overview" | "activity" | "progress" | "calendar" | "log" | "connections";
+type ForgeConnections = {
+  strava: { connected: boolean; configured: boolean; displayName?: string | null; athleteId?: string | null; scopes?: string | null };
+  lyfta: { connected: boolean; accountId?: string | null };
+  email: { configured: boolean; destination: string };
+};
 const panel = "rounded-2xl border border-slate-700/70 bg-slate-900/65 p-4 sm:p-5";
 const field = "w-full rounded-xl border border-slate-700/80 bg-slate-950/70 px-3 py-2.5 text-sm text-slate-100 outline-none focus:border-emerald-400/60 focus:ring-2 focus:ring-emerald-400/10";
 const primary = "inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-300/25 bg-emerald-300/10 px-3.5 py-2.5 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-300/15 disabled:cursor-not-allowed disabled:opacity-50";
@@ -27,7 +33,8 @@ function validPayload(value: unknown): value is ForgePayload {
   const item = value as Partial<ForgePayload>;
   return typeof item.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.date)
     && (item.type === "workout" || item.type === "rest")
-    && typeof item.sleepQuality === "number" && typeof item.energy === "number";
+    && (item.sleepQuality == null || typeof item.sleepQuality === "number")
+    && (item.energy == null || typeof item.energy === "number");
 }
 function numberInRange(value: string, min: number, max: number) {
   const parsed = Number(value);
@@ -46,6 +53,13 @@ export function ForgeWorkbench() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState<"ai" | "email" | "import" | "">("");
   const [reflection, setReflection] = useState("");
+  const [connections, setConnections] = useState<ForgeConnections | null>(null);
+  const [connectionsLoading, setConnectionsLoading] = useState(true);
+  const [connectionBusy, setConnectionBusy] = useState<"lyfta-save" | "lyfta-sync" | "strava-sync" | "lyfta-disconnect" | "strava-disconnect" | "">("");
+  const [lyftaApiKey, setLyftaApiKey] = useState("");
+  const [lyftaPage, setLyftaPage] = useState(1);
+  const [stravaPage, setStravaPage] = useState(1);
+  const [syncSummary, setSyncSummary] = useState("");
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [filter, setFilter] = useState<"all" | "workout" | "rest">("all");
   const [search, setSearch] = useState("");
@@ -71,6 +85,34 @@ export function ForgeWorkbench() {
     finally { setLoading(false); }
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
+  const refreshConnections = useCallback(async () => {
+    setConnectionsLoading(true);
+    try {
+      const response = await fetch("/api/forge/connections", { cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not load connection status.");
+      setConnections(data as ForgeConnections);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load connection status.");
+    } finally {
+      setConnectionsLoading(false);
+    }
+  }, []);
+  useEffect(() => { void refreshConnections(); }, [refreshConnections]);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const status = params.get("strava");
+    if (status === "connected") setNotice("Strava connected successfully. You can now sync activity pages.");
+    else if (status === "setup-required") setError("Strava app credentials are not configured on NEXUS yet.");
+    else if (status === "denied") setError("Strava authorization was declined.");
+    else if (status === "missing-scope") setError("Strava did not grant activity read permission. Reconnect and approve activity access.");
+    else if (status) setError("Strava connection did not complete. Check the app setup and try again.");
+    if (status) {
+      window.history.replaceState({}, "", window.location.pathname);
+      void refreshConnections();
+    }
+  }, [refreshConnections]);
+
 
   const today = localDate();
   const last7Start = localDate(new Date(Date.now() - 6 * 86400000));
@@ -79,8 +121,10 @@ export function ForgeWorkbench() {
   const rests = entries.filter((entry) => entry.payload.type === "rest");
   const weeklyMinutes = last7.filter((entry) => entry.payload.type === "workout").reduce((sum, entry) => sum + entry.payload.durationMinutes, 0);
   const daysLogged = new Set(last7.map((entry) => entry.payload.date)).size;
-  const avgSleep = last7.length ? (last7.reduce((sum, entry) => sum + entry.payload.sleepQuality, 0) / last7.length).toFixed(1) : "—";
-  const avgEnergy = last7.length ? (last7.reduce((sum, entry) => sum + entry.payload.energy, 0) / last7.length).toFixed(1) : "—";
+  const sleepRatings = last7.map((entry) => entry.payload.sleepQuality).filter((value): value is number => typeof value === "number");
+  const energyRatings = last7.map((entry) => entry.payload.energy).filter((value): value is number => typeof value === "number");
+  const avgSleep = sleepRatings.length ? (sleepRatings.reduce((sum, value) => sum + value, 0) / sleepRatings.length).toFixed(1) : "—";
+  const avgEnergy = energyRatings.length ? (energyRatings.reduce((sum, value) => sum + value, 0) / energyRatings.length).toFixed(1) : "—";
   const recent = entries.slice(0, 8);
   const visibleEntries = useMemo(() => entries.filter((entry) => {
     const matchesType = filter === "all" || entry.payload.type === filter;
@@ -99,10 +143,12 @@ export function ForgeWorkbench() {
   const dailyChart = useMemo(() => Array.from({ length: 14 }, (_, index) => {
     const date = new Date(); date.setDate(date.getDate() - (13 - index));
     const key = localDate(date), selected = entries.filter((entry) => entry.payload.date === key);
+    const sleepValues = selected.map((entry) => entry.payload.sleepQuality).filter((value): value is number => typeof value === "number");
+    const energyValues = selected.map((entry) => entry.payload.energy).filter((value): value is number => typeof value === "number");
     return {
       day: date.toLocaleDateString(undefined, { day: "numeric", month: "short" }),
-      sleep: selected.length ? selected.reduce((sum, entry) => sum + entry.payload.sleepQuality, 0) / selected.length : null,
-      energy: selected.length ? selected.reduce((sum, entry) => sum + entry.payload.energy, 0) / selected.length : null,
+      sleep: sleepValues.length ? sleepValues.reduce((sum, value) => sum + value, 0) / sleepValues.length : null,
+      energy: energyValues.length ? energyValues.reduce((sum, value) => sum + value, 0) / energyValues.length : null,
     };
   }), [entries]);
   const calendarCells = useMemo(() => {
@@ -228,6 +274,83 @@ export function ForgeWorkbench() {
     finally { setBusy(""); }
   }
 
+
+  async function saveLyftaKey() {
+    if (!lyftaApiKey.trim()) { setError("Paste your Lyfta API key first."); return; }
+    setConnectionBusy("lyfta-save"); setError(""); setNotice(""); setSyncSummary("");
+    try {
+      const response = await fetch("/api/forge/lyfta/connect", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ apiKey: lyftaApiKey.trim() }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not connect Lyfta.");
+      setLyftaApiKey("");
+      setNotice("Lyfta key validated and stored encrypted in your NEXUS account.");
+      await refreshConnections();
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not connect Lyfta."); }
+    finally { setConnectionBusy(""); }
+  }
+  async function syncLyfta() {
+    setConnectionBusy("lyfta-sync"); setError(""); setNotice("");
+    try {
+      const response = await fetch("/api/forge/lyfta/sync", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ page: lyftaPage }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Lyfta sync failed.");
+      setLyftaPage(Number(data.nextPage || 1));
+      setSyncSummary("Lyfta page " + data.page + " of " + data.totalPages + ": imported " + data.imported + ", already present or skipped " + data.skipped + ".");
+      await refresh();
+    } catch (e) { setError(e instanceof Error ? e.message : "Lyfta sync failed."); }
+    finally { setConnectionBusy(""); }
+  }
+  async function disconnectLyfta() {
+    setConnectionBusy("lyfta-disconnect"); setError(""); setNotice("");
+    try {
+      const response = await fetch("/api/forge/lyfta/disconnect", { method: "POST" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not disconnect Lyfta.");
+      setLyftaPage(1);
+      setNotice("Lyfta disconnected. Previously imported activities remain in Forge.");
+      await refreshConnections();
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not disconnect Lyfta."); }
+    finally { setConnectionBusy(""); }
+  }
+  function connectStrava() {
+    window.location.assign("/api/forge/strava/connect");
+  }
+  async function syncStrava() {
+    setConnectionBusy("strava-sync"); setError(""); setNotice("");
+    try {
+      const response = await fetch("/api/forge/strava/sync", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ page: stravaPage }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Strava sync failed.");
+      setStravaPage(Number(data.nextPage || 1));
+      setSyncSummary("Strava page " + data.page + ": imported " + data.imported + ", already present or skipped " + data.skipped + ".");
+      await refresh();
+    } catch (e) { setError(e instanceof Error ? e.message : "Strava sync failed."); }
+    finally { setConnectionBusy(""); }
+  }
+  async function disconnectStrava() {
+    setConnectionBusy("strava-disconnect"); setError(""); setNotice("");
+    try {
+      const response = await fetch("/api/forge/strava/disconnect", { method: "POST" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not disconnect Strava.");
+      setStravaPage(1);
+      setNotice(data.remotelyRevoked
+        ? "Strava disconnected and access revoked."
+        : "The Strava link was removed from NEXUS. Remote revocation could not be confirmed; you can also remove NEXUS in Strava's connected-app settings.");
+      await refreshConnections();
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not disconnect Strava."); }
+    finally { setConnectionBusy(""); }
+  }
+
   const nav: { id: View; label: string; icon: typeof Activity }[] = [
     { id: "overview", label: "Overview", icon: Activity }, { id: "activity", label: "Activity", icon: Dumbbell },
     { id: "progress", label: "Progress", icon: BarChart3 }, { id: "calendar", label: "Calendar", icon: CalendarDays },
@@ -241,7 +364,7 @@ export function ForgeWorkbench() {
           <Link href="/dashboard/apps" className="text-xs text-slate-500 hover:text-emerald-200">← All mini-apps</Link>
           <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-emerald-300">Fitness & activity journal · NEXUS workbench</p>
           <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">FORGE <span className="text-lg font-medium text-emerald-300">Fitness Intelligence</span></h1>
-          <p className="max-w-3xl text-sm leading-6 text-slate-400">A private place to record activities, rest, sleep check-ins and progress. No Bluetooth pairing or external account is required for manual logs.</p>
+          <p className="max-w-3xl text-sm leading-6 text-slate-400">Connect Strava and Lyfta, or log activities, rest and Samsung Watch check-ins manually. Your records stay in your signed-in NEXUS account.</p>
         </div>
         <div className="flex flex-wrap gap-2"><button className={secondary} onClick={() => void refresh()} disabled={loading}><RefreshCw className={"h-4 w-4 " + (loading ? "animate-spin" : "")} />Refresh</button><button className={primary} onClick={() => setView("log")}><Plus className="h-4 w-4" />Log entry</button></div>
       </div>
@@ -301,7 +424,13 @@ export function ForgeWorkbench() {
 
       {view === "activity" && <section className={panel}>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold text-white">Activity history</h2><p className="mt-1 text-xs text-slate-500">{entries.length} saved entries · newest first</p></div><div className="flex flex-wrap gap-2"><select className={field + " w-auto"} value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)}><option value="all">All entries</option><option value="workout">Activities</option><option value="rest">Rest days</option></select><input className={field + " w-40"} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search…" /></div></div>
-        <div className="divide-y divide-slate-800">{visibleEntries.map((entry) => <article key={entry.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div className="min-w-0 flex-1"><p className="font-medium text-slate-100">{entry.payload.type === "rest" ? "Rest / recovery" : entry.name}</p><p className="mt-1 text-xs text-slate-500">{prettyDate(entry.payload.date)} · {entry.payload.category} · sleep {entry.payload.sleepQuality}/10 · energy {entry.payload.energy}/10</p>{entry.payload.notes && <p className="mt-1 break-words text-xs text-slate-400">{entry.payload.notes}</p>}</div><div className="flex items-center gap-3"><div className="text-right text-xs text-slate-400">{entry.payload.durationMinutes ? entry.payload.durationMinutes + " min" : "—"}{entry.payload.volumeKg ? <p>{entry.payload.volumeKg} kg</p> : null}{entry.payload.distanceKm ? <p>{entry.payload.distanceKm} km</p> : null}</div><button title="Delete entry" aria-label="Delete entry" className="rounded-lg p-2 text-slate-600 hover:bg-rose-400/10 hover:text-rose-300" onClick={() => void deleteEntry(entry)}><Trash2 className="h-4 w-4" /></button></div></article>)}</div>
+        <div className="divide-y divide-slate-800">{visibleEntries.map((entry) => <article key={entry.id} className="py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p className="font-medium text-slate-100">{entry.payload.type === "rest" ? "Rest / recovery" : entry.name}</p>{entry.payload.provider && <span className="rounded border border-cyan-400/20 bg-cyan-400/5 px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-cyan-200">Synced · {entry.payload.provider}</span>}</div><p className="mt-1 text-xs text-slate-500">{prettyDate(entry.payload.date)} · {entry.payload.category} · sleep {entry.payload.sleepQuality == null ? "not logged" : entry.payload.sleepQuality + "/10"} · energy {entry.payload.energy == null ? "not logged" : entry.payload.energy + "/10"}</p>{entry.payload.notes && <p className="mt-1 break-words text-xs text-slate-400">{entry.payload.notes}</p>}</div>
+            <div className="flex items-center gap-3"><div className="text-right text-xs text-slate-400">{entry.payload.durationMinutes ? entry.payload.durationMinutes + " min" : "—"}{entry.payload.volumeKg ? <p>{entry.payload.volumeKg} kg</p> : null}{entry.payload.distanceKm ? <p>{entry.payload.distanceKm} km</p> : null}</div><button title="Delete entry" aria-label="Delete entry" className="rounded-lg p-2 text-slate-600 hover:bg-rose-400/10 hover:text-rose-300" onClick={() => void deleteEntry(entry)}><Trash2 className="h-4 w-4" /></button></div>
+          </div>
+          {entry.payload.provider === "lyfta" && Array.isArray(entry.payload.providerDetails?.exercises) && <details className="mt-3 rounded-xl border border-slate-800 bg-slate-950/40 p-3"><summary className="cursor-pointer text-xs font-medium text-cyan-200">View exercise and set breakdown</summary><div className="mt-3 space-y-3">{(entry.payload.providerDetails.exercises as Array<{ name?: string; sets?: Array<{ reps?: string | null; weight?: string | null; duration?: string | null; distance?: string | null; completed?: boolean | null }> }>).map((exercise, exerciseIndex) => <div key={exerciseIndex}><p className="text-xs font-semibold text-slate-200">{exercise.name || "Exercise"}</p><div className="mt-1 flex flex-wrap gap-1.5">{(exercise.sets || []).map((set, setIndex) => <span key={setIndex} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] text-slate-300">Set {setIndex + 1}: {[set.weight ? set.weight + " " + String(entry.payload.providerDetails?.weightUnit || "") : "", set.reps ? set.reps + " reps" : "", set.duration ? set.duration : "", set.distance ? set.distance : ""].filter(Boolean).join(" × ") || "Recorded"}{set.completed === true ? " · done" : ""}</span>)}</div></div>)}</div></details>}
+        </article>)}</div>
         {!visibleEntries.length && <p className="py-8 text-center text-sm text-slate-500">No matching entries.</p>}
       </section>}
 
@@ -320,14 +449,58 @@ export function ForgeWorkbench() {
         })}</div>
       </section>}
 
-      {view === "connections" && <section className="grid gap-4 lg:grid-cols-2">
-        <article className={panel}><div className="flex items-center gap-3"><div className="rounded-xl bg-orange-400/10 p-3 text-orange-200"><Activity className="h-5 w-5" /></div><div><h2 className="font-semibold text-white">Strava</h2><p className="text-xs text-slate-500">Activity import</p></div></div><p className="mt-4 text-sm leading-6 text-slate-400">OAuth is not connected in this release. No Client ID or secret is requested or stored here. Manual entry and JSON import are available now.</p><a className="mt-3 inline-block text-xs text-cyan-200 hover:underline" href="https://www.strava.com/settings/api" target="_blank" rel="noreferrer">Strava API settings ↗</a></article>
-        <article className={panel}><div className="flex items-center gap-3"><div className="rounded-xl bg-violet-400/10 p-3 text-violet-200"><Dumbbell className="h-5 w-5" /></div><div><h2 className="font-semibold text-white">Lyfta</h2><p className="text-xs text-slate-500">Strength log import</p></div></div><p className="mt-4 text-sm leading-6 text-slate-400">The uploaded prototype calls Lyfta directly from the browser and stores the API key in localStorage. Forge does not repeat that pattern. Server-side credential handling and verified API documentation are needed before sync can be enabled.</p><a className="mt-3 inline-block text-xs text-cyan-200 hover:underline" href="https://my.lyfta.app/community/api" target="_blank" rel="noreferrer">Lyfta API page ↗</a></article>
-        <article className={panel + " lg:col-span-2"}><h2 className="font-semibold text-white">Samsung Watch</h2><p className="mt-2 text-sm leading-6 text-slate-400">Bluetooth pairing is not included. You can manually record sleep quality and energy in each log, alongside activities and rest days.</p></article>
-      </section>}
+      {view === "connections" && <>
+        <section className="grid gap-4 xl:grid-cols-2">
+          <article className={panel}>
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3"><div className="rounded-xl bg-orange-400/10 p-3 text-orange-200"><Activity className="h-5 w-5" /></div><div><h2 className="font-semibold text-white">Strava</h2><p className="text-xs text-slate-500">OAuth · activities · automatic token refresh</p></div></div>
+              {connections?.strava.connected ? <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-[10px] text-emerald-200"><CheckCircle2 className="h-3 w-3" />Connected</span> : <span className="text-[10px] text-slate-500">Not connected</span>}
+            </div>
+            {connectionsLoading ? <p className="mt-4 text-xs text-slate-500">Checking connection…</p> : <>
+              {connections?.strava.connected && <p className="mt-4 text-xs text-slate-400">Connected account: <span className="text-slate-200">{connections.strava.displayName || "Strava athlete"}</span>{connections.strava.athleteId ? " · ID " + connections.strava.athleteId : ""}</p>}
+              {!connections?.strava.configured && <div className="mt-4 rounded-xl border border-amber-400/20 bg-amber-400/5 p-3 text-xs leading-5 text-amber-100">Strava application credentials are not set on the NEXUS server. Add <code>STRAVA_CLIENT_ID</code>, <code>STRAVA_CLIENT_SECRET</code> and <code>STRAVA_REDIRECT_URI</code> in Vercel. Callback URL: <span className="break-all">https://nexusai-three-mauve.vercel.app/api/forge/strava/callback</span></div>}
+              <p className="mt-3 text-xs leading-5 text-slate-400">Authorize read access to your activities. Forge imports one page at a time, up to 100 activities per page, covering the last 12 months. Re-syncing skips activities already imported.</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {!connections?.strava.connected
+                  ? <button className={primary} onClick={connectStrava} disabled={!connections?.strava.configured}><ExternalLink className="h-4 w-4" />Connect Strava</button>
+                  : <><button className={primary} onClick={() => void syncStrava()} disabled={connectionBusy !== ""}><RefreshCw className={"h-4 w-4 " + (connectionBusy === "strava-sync" ? "animate-spin" : "")} />{connectionBusy === "strava-sync" ? "Syncing…" : (stravaPage > 1 ? "Sync next page · " + stravaPage : "Sync Strava activities")}</button><button className={secondary} onClick={() => void disconnectStrava()} disabled={connectionBusy !== ""}><Unplug className="h-4 w-4" />Disconnect</button></>}
+              </div>
+            </>}
+          </article>
 
+          <article className={panel}>
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3"><div className="rounded-xl bg-violet-400/10 p-3 text-violet-200"><Dumbbell className="h-5 w-5" /></div><div><h2 className="font-semibold text-white">Lyfta</h2><p className="text-xs text-slate-500">API key · workout, exercise and set sync</p></div></div>
+              {connections?.lyfta.connected ? <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-[10px] text-emerald-200"><CheckCircle2 className="h-3 w-3" />Connected</span> : <span className="text-[10px] text-slate-500">Not connected</span>}
+            </div>
+            {connections?.lyfta.connected && <p className="mt-4 text-xs text-slate-400">Lyfta account ID: <span className="text-slate-200">{connections.lyfta.accountId || "Validated"}</span>. The saved key is encrypted and never returned to this page.</p>}
+            <label className="mt-4 block text-xs text-slate-400">Lyfta personal API key<input type="password" autoComplete="new-password" value={lyftaApiKey} onChange={(e) => setLyftaApiKey(e.target.value)} className={field + " mt-1"} placeholder={connections?.lyfta.connected ? "Enter a replacement key to update" : "Paste your Lyfta API key"} /></label>
+            <p className="mt-2 text-[10px] leading-4 text-slate-500">Generate a personal API key in Lyfta API settings. Lyfta shows it once; generating a new one replaces the previous active key. Forge sends it only to its server for validation and encrypted storage.</p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button className={primary} onClick={() => void saveLyftaKey()} disabled={!lyftaApiKey.trim() || connectionBusy !== ""}>{connectionBusy === "lyfta-save" ? "Validating…" : connections?.lyfta.connected ? "Update Lyfta key" : "Connect Lyfta"}</button>
+              {connections?.lyfta.connected && <><button className={secondary} onClick={() => void syncLyfta()} disabled={connectionBusy !== ""}><RefreshCw className={"h-4 w-4 " + (connectionBusy === "lyfta-sync" ? "animate-spin" : "")} />{connectionBusy === "lyfta-sync" ? "Syncing…" : (lyftaPage > 1 ? "Sync next page · " + lyftaPage : "Sync Lyfta workouts")}</button><button className={secondary} onClick={() => void disconnectLyfta()} disabled={connectionBusy !== ""}><Unplug className="h-4 w-4" />Disconnect</button></>}
+            </div>
+            <a className="mt-3 inline-block text-xs text-cyan-200 hover:underline" href="https://my.lyfta.app/community/api" target="_blank" rel="noreferrer">Lyfta API settings and documentation ↗</a>
+          </article>
+
+          <article className={panel + " xl:col-span-2"}>
+            <div className="flex items-center gap-3"><div className="rounded-xl bg-cyan-400/10 p-3 text-cyan-200"><Mail className="h-5 w-5" /></div><div><h2 className="font-semibold text-white">Email reports</h2><p className="text-xs text-slate-500">Send a Forge activity report to your signed-in email</p></div></div>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <div><p className="text-sm text-slate-200">{connections?.email.destination || "Your NEXUS account email"}</p><p className="mt-1 text-xs text-slate-500">{connectionsLoading ? "Checking email setup…" : connections?.email.configured ? "Email provider configured on NEXUS." : "Email provider not configured. Add RESEND_API_KEY or SMTP_USER + SMTP_APP_PASSWORD in Vercel."}</p></div>
+              <button className={primary} onClick={() => void emailReport()} disabled={busy !== "" || !connections?.email.configured}><Mail className="h-4 w-4" />{busy === "email" ? "Sending report…" : "Send 7-day report now"}</button>
+            </div>
+            <p className="mt-3 text-[10px] text-slate-500">The email includes activity and rest entries logged in Forge, including synced Strava and Lyfta sessions. This is a manual send; no recurring email schedule is enabled.</p>
+          </article>
+
+          <article className={panel + " xl:col-span-2"}>
+            <h2 className="font-semibold text-white">Samsung Watch</h2>
+            <p className="mt-2 text-sm leading-6 text-slate-400">Sleep and energy information can be entered manually. Samsung Health / Watch Bluetooth pairing is not implemented in this integration pass.</p>
+          </article>
+        </section>
+        {syncSummary && <p role="status" className="rounded-xl border border-cyan-400/20 bg-cyan-400/5 px-4 py-3 text-xs text-cyan-100">{syncSummary}</p>}
+      </>}
       <section className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-4">
-        <div><p className="text-xs font-medium text-slate-300">Your data is tied to your signed-in NEXUS account.</p><p className="mt-1 text-[10px] text-slate-600">Up to 200 latest workspace entries are currently shown by the shared NEXUS workspace API.</p></div>
+        <div><p className="text-xs font-medium text-slate-300">Your data is tied to your signed-in NEXUS account.</p><p className="mt-1 text-[10px] text-slate-600">The latest 1,000 Forge entries are shown here. External sync can be repeated page-by-page without duplicating previously imported sessions.</p></div>
         <div className="flex flex-wrap gap-2"><button className={secondary} onClick={exportData}><Download className="h-4 w-4" />Export JSON</button><label className={secondary + " cursor-pointer"}><FileUp className="h-4 w-4" />Import JSON<input type="file" accept=".json,application/json" onChange={(event) => void importData(event)} className="hidden" disabled={busy !== ""} /></label><button className={secondary} onClick={() => void emailReport()} disabled={busy !== ""}><Mail className="h-4 w-4" />{busy === "email" ? "Sending…" : "Email 7-day report"}</button></div>
       </section>
     </div>
