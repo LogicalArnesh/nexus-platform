@@ -36,6 +36,8 @@ export async function ensureForgeIntegrationSchema() {
         "CREATE INDEX IF NOT EXISTS idx_forge_oauth_expiry ON forge_oauth_states(expires_at)",
         "CREATE TABLE IF NOT EXISTS forge_synced_activities (user_id TEXT NOT NULL, provider TEXT NOT NULL, external_id TEXT NOT NULL, project_id TEXT NOT NULL, imported_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (user_id, provider, external_id), UNIQUE (project_id))",
         "CREATE INDEX IF NOT EXISTS idx_forge_synced_user_provider ON forge_synced_activities(user_id, provider, imported_at)",
+        "CREATE TABLE IF NOT EXISTS forge_lyfta_exercise_catalog (user_id TEXT NOT NULL, exercise_id TEXT NOT NULL, exercise_json TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (user_id, exercise_id))",
+        "CREATE INDEX IF NOT EXISTS idx_forge_lyfta_catalog_user ON forge_lyfta_exercise_catalog(user_id)",
       ], "write");
     })().catch((error) => {
       schemaPromise = null;
@@ -129,6 +131,35 @@ export async function loadLyftaApiKey(userId: string) {
   if (!row) return null;
   try { return decryptSecret(String(row.access_token_cipher)); }
   catch { return null; }
+}
+
+export async function saveLyftaExerciseCatalog(userId: string, exercises: Array<Record<string, unknown>>) {
+  await ensureForgeIntegrationSchema();
+  const rows = exercises.flatMap((exercise) => {
+    if (exercise.id == null) return [];
+    const json = JSON.stringify(exercise);
+    return json.length <= 12000 ? [{
+      sql: "INSERT INTO forge_lyfta_exercise_catalog (user_id, exercise_id, exercise_json, updated_at) VALUES (?, ?, ?, datetime('now')) ON CONFLICT(user_id, exercise_id) DO UPDATE SET exercise_json = excluded.exercise_json, updated_at = datetime('now')",
+      args: [userId, String(exercise.id), json],
+    }] : [];
+  });
+  if (rows.length) await getDb().batch(rows, "write");
+}
+
+export async function loadLyftaExerciseCatalog(userId: string) {
+  await ensureForgeIntegrationSchema();
+  const result = await getDb().execute({
+    sql: "SELECT exercise_json FROM forge_lyfta_exercise_catalog WHERE user_id = ?",
+    args: [userId],
+  });
+  return result.rows.flatMap((row) => {
+    try {
+      const exercise = JSON.parse(String(row.exercise_json || "{}"));
+      return exercise && typeof exercise === "object" && !Array.isArray(exercise) ? [exercise as Record<string, unknown>] : [];
+    } catch {
+      return [];
+    }
+  });
 }
 
 export async function getStravaAccessToken(userId: string) {
