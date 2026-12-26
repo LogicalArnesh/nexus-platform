@@ -119,7 +119,7 @@ export async function consumeForgeOAuthState(state: string) {
     sql: "SELECT user_id FROM forge_oauth_states WHERE state_hash = ? AND expires_at > ? LIMIT 1",
     args: [hashed, Math.floor(Date.now() / 1000)],
   });
-  await db.execute("DELETE FROM forge_oauth_states WHERE state_hash = ?", [hashed]);
+  await db.execute({ sql: "DELETE FROM forge_oauth_states WHERE state_hash = ?", args: [hashed] });
   const row = found.rows[0];
   return row ? String(row.user_id) : null;
 }
