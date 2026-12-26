@@ -214,6 +214,8 @@ export async function importForgeProviderActivities(userId: string, provider: Fo
             bodyParts: Array.isArray(exercise.bodyParts) && exercise.bodyParts.length ? exercise.bodyParts : (old.bodyParts || []),
             targetMuscles: Array.isArray(exercise.targetMuscles) && exercise.targetMuscles.length ? exercise.targetMuscles : (old.targetMuscles || []),
             synergistMuscles: Array.isArray(exercise.synergistMuscles) && exercise.synergistMuscles.length ? exercise.synergistMuscles : (old.synergistMuscles || []),
+            progress: Array.isArray(exercise.progress) && exercise.progress.length ? exercise.progress : (old.progress || []),
+            progressWeightUnit: exercise.progressWeightUnit || old.progressWeightUnit || null,
             sets: Array.isArray(exercise.sets) && exercise.sets.length ? exercise.sets : (old.sets || []),
           };
         });
