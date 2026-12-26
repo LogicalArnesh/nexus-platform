@@ -12,7 +12,7 @@ function VerifyForm() {
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [info, setInfo] = useState("");
+  const [info, setInfo] = useState(params.get("delivery") === "0" ? "The account was created, but the first verification email was not delivered. Use Resend code below." : "");
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -43,14 +43,14 @@ function VerifyForm() {
     setError("");
     setInfo("");
     try {
-      const res = await fetch("/api/auth/register", {
+      const res = await fetch("/api/auth/resend-verification", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, resend: true }),
       });
       const data = await res.json();
       if (!res.ok) setError(data.error || "Could not resend");
-      else setInfo("A new code was sent to your email");
+      else setInfo(data.message || "If the account still needs verification, a fresh code has been sent.");
     } catch {
       setError("Network error");
     }

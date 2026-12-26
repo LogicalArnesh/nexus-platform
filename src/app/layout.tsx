@@ -16,11 +16,11 @@ export const metadata: Metadata = {
   },
   description:
     "One platform. Infinite possibilities. AI agents, smart QR passes, event management, digital IDs, certificates and workflow automation.",
-  metadataBase: new URL("https://nexusai.vercel.app"),
+  metadataBase: new URL("https://nexusai-three-mauve.vercel.app"),
   openGraph: {
     type: "website",
     locale: "en_IN",
-    url: "https://nexusai.vercel.app",
+    url: "https://nexusai-three-mauve.vercel.app",
     siteName: "NEXUS",
     title: "NEXUS — AI-Powered Organizational Operating System",
     description: "AI + Events + Smart Passes. The intelligent OS for organizations.",
