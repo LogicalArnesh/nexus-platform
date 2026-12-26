@@ -8,7 +8,11 @@ import { recordProviderCheck } from "@/lib/ai/observability";
 import { validateProviderKey, type ProviderId } from "@/lib/ai/provider-health";
 
 const providers = ["xai", "groq", "openrouter", "openai", "anthropic", "gemini", "nvidia"] as const;
-const schema = z.object({ provider: z.enum(providers), apiKey: z.string().trim().min(8).max(500).optional() });
+const schema = z.object({
+  provider: z.enum(providers),
+  apiKey: z.string().trim().min(8).max(500).optional(),
+  keyId: z.string().min(4).max(100).optional(),
+});
 const envNames: Record<(typeof providers)[number], string[]> = {
   xai: ["XAI_API_KEY", "GROK_API_KEY"],
   groq: ["GROQ_API_KEY"],
@@ -29,19 +33,30 @@ export async function POST(req: NextRequest) {
     if (!user) return noStore({ error: "Unauthorized" }, 401);
     const parsed = schema.safeParse(await req.json());
     if (!parsed.success) return noStore({ error: "Choose a provider and enter a valid API key." }, 400);
-    const { provider } = parsed.data;
+    const { provider, keyId } = parsed.data;
     let apiKey = parsed.data.apiKey;
+
     if (!apiKey) {
       await ensureKeyTable();
-      const stored = await getDb().execute({
-        sql: "SELECT key_cipher FROM user_api_keys WHERE user_id = ? AND provider = ?",
-        args: [user.id, provider],
-      });
+      const stored = keyId
+        ? await getDb().execute({
+            sql: "SELECT key_cipher FROM user_api_keys WHERE user_id = ? AND provider = ? AND id = ? LIMIT 1",
+            args: [user.id, provider, keyId],
+          })
+        : await getDb().execute({
+            sql: `SELECT key_cipher FROM user_api_keys
+                  WHERE user_id = ? AND provider = ?
+                  ORDER BY is_default DESC, created_at DESC LIMIT 1`,
+            args: [user.id, provider],
+          });
       const cipher = stored.rows[0]?.key_cipher;
+      if (keyId && !cipher) return noStore({ error: "Saved key not found." }, 404);
       if (cipher) {
-        try { apiKey = decryptSecret(String(cipher)); } catch { apiKey = undefined; }
+        try { apiKey = decryptSecret(String(cipher)); }
+        catch { return noStore({ error: "Could not decrypt this saved key. Remove it and add it again." }, 500); }
       }
     }
+
     if (!apiKey) {
       for (const name of envNames[provider]) {
         if (process.env[name]?.trim()) { apiKey = process.env[name]!.trim(); break; }

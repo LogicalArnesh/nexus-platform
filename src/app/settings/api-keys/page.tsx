@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Activity, CheckCircle2, HelpCircle, Key, Loader2, ShieldCheck, Trash2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-type KeyRow = { id: string; provider: string; label: string | null; configured: boolean; createdAt?: string; lastUsedAt?: string | null };
+type KeyRow = { id: string; provider: string; label: string; isDefault: boolean; configured: boolean; createdAt?: string; lastUsedAt?: string | null };
 type Quota = {
   available: boolean; source: string; unit?: string;
   used?: number | null; limit?: number | null; remaining?: number | null;
@@ -31,6 +31,8 @@ const PROVIDER_OPTIONS = [
 export default function ApiKeysPage() {
   const [keys, setKeys] = useState<KeyRow[]>([]);
   const [provider, setProvider] = useState("openrouter");
+  const [label, setLabel] = useState("Primary");
+  const [makeDefault, setMakeDefault] = useState(true);
   const [apiKey, setApiKey] = useState("");
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
@@ -45,15 +47,16 @@ export default function ApiKeysPage() {
   }
   useEffect(() => { void load(); }, []);
 
-  async function test(providerId: string, secret?: string) {
-    setChecking(providerId); setErr(""); setMsg("");
+  async function test(providerId: string, secret?: string, keyId?: string) {
+    const checkId = keyId || providerId;
+    setChecking(checkId); setErr(""); setMsg("");
     try {
       const res = await fetch("/api/user/keys/check", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider: providerId, ...(secret ? { apiKey: secret } : {}) }),
+        body: JSON.stringify({ provider: providerId, ...(secret ? { apiKey: secret } : {}), ...(keyId ? { keyId } : {}) }),
       });
       const data = await res.json();
-      if (data.health) setHealth((current) => ({ ...current, [providerId]: data.health }));
+      if (data.health) setHealth((current) => ({ ...current, [checkId]: data.health }));
       if (!res.ok) setErr(data.error || "Provider health check failed.");
       else setMsg(`${providerId} responded successfully. The check is recorded in AI Control Room.`);
     } catch { setErr("Network error while checking the provider."); }
@@ -65,22 +68,35 @@ export default function ApiKeysPage() {
     try {
       const res = await fetch("/api/user/keys", {
         method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider, apiKey }),
+        body: JSON.stringify({ provider, apiKey, label: label.trim(), makeDefault }),
       });
       const data = await res.json();
-      if (data.health) setHealth((current) => ({ ...current, [provider]: data.health }));
+      if (data.health) setHealth((current) => ({ ...current, [data.id || provider]: data.health }));
       if (!res.ok) { setErr(data.error || "Key validation failed. The key was not saved."); return; }
-      setApiKey(""); setMsg(`Verified and securely saved ${provider}.`); await load();
+      setApiKey(""); setLabel("Additional key"); setMakeDefault(false);
+      setMsg(`Verified and securely saved “${data.label || label}” for ${provider}.`); await load();
     } catch { setErr("Network error while saving the key."); }
     finally { setLoading(false); }
   }
 
-  async function remove(providerId: string) {
-    const res = await fetch(`/api/user/keys?provider=${encodeURIComponent(providerId)}`, { method: "DELETE" });
-    if (res.ok) {
-      setHealth((current) => { const next = { ...current }; delete next[providerId]; return next; });
-      await load();
-    }
+  async function remove(keyId: string) {
+    const res = await fetch(`/api/user/keys?id=${encodeURIComponent(keyId)}`, { method: "DELETE" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { setErr(data.error || "Could not remove this key."); return; }
+    setHealth((current) => { const next = { ...current }; delete next[keyId]; return next; });
+    await load();
+    setMsg("Saved key removed.");
+  }
+
+  async function setActive(keyId: string) {
+    const res = await fetch("/api/user/keys", {
+      method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: keyId }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { setErr(data.error || "Could not change the active key."); return; }
+    await load();
+    setMsg("This key is now the default for its provider.");
   }
 
   const money = (value?: number | null, digits = 4) => value == null ? "Not reported" : `$${value.toFixed(digits)}`;
@@ -109,11 +125,16 @@ export default function ApiKeysPage() {
       {err && <div role="alert" className="rounded-xl border border-rose-400/20 bg-rose-400/5 px-4 py-3 text-sm text-rose-200">{err}</div>}
 
       <form onSubmit={save} className="space-y-4 rounded-2xl border border-slate-700/70 bg-slate-900/65 p-5 sm:p-6">
-        <div className="flex items-center gap-2"><Key className="h-4 w-4 text-emerald-300" /><h2 className="font-semibold text-white">Add or rotate a provider key</h2></div>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="flex items-center gap-2"><Key className="h-4 w-4 text-emerald-300" /><h2 className="font-semibold text-white">Add a provider key</h2></div>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <div><label className="mb-1.5 block text-xs text-slate-400">Provider</label><select value={provider} onChange={(e) => setProvider(e.target.value)} className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white">{PROVIDER_OPTIONS.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
+          <div><label className="mb-1.5 block text-xs text-slate-400">Key label</label><input type="text" required maxLength={80} value={label} onChange={(e) => setLabel(e.target.value)} className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white outline-none focus:border-emerald-400/60" placeholder="e.g. Personal, Work, Backup" /></div>
           <div><label className="mb-1.5 block text-xs text-slate-400">API key</label><input type="password" required minLength={8} autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white outline-none focus:border-emerald-400/60" placeholder="Paste provider key — never shown again" /></div>
         </div>
+        <label className="flex items-center gap-2 text-xs text-slate-400">
+          <input type="checkbox" checked={makeDefault} onChange={(e) => setMakeDefault(e.target.checked)} className="accent-emerald-400" />
+          Make this the active key for this provider
+        </label>
         <div className="flex flex-wrap items-center gap-2">
           <Button type="submit" disabled={loading || apiKey.length < 8}>{loading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Testing & saving…</> : <><ShieldCheck className="mr-2 h-4 w-4" />Verify & save key</>}</Button>
           <button type="button" disabled={!apiKey || checking === provider} onClick={() => void test(provider, apiKey)} className="rounded-xl border border-slate-700 px-4 py-2 text-sm text-slate-300 hover:border-cyan-300/30 hover:text-cyan-100 disabled:opacity-50">{checking === provider ? "Checking…" : "Test only"}</button>
@@ -122,14 +143,14 @@ export default function ApiKeysPage() {
       </form>
 
       <section className="rounded-2xl border border-slate-700/70 bg-slate-900/65 p-5 sm:p-6">
-        <div className="mb-4 flex items-center justify-between gap-3"><div><h2 className="font-semibold text-white">Your configured providers</h2><p className="mt-1 text-xs text-slate-500">Last-used timestamps and latest health results</p></div><span className="rounded-full border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-400">{keys.length} keys</span></div>
+        <div className="mb-4 flex items-center justify-between gap-3"><div><h2 className="font-semibold text-white">Your configured providers</h2><p className="mt-1 text-xs text-slate-500">Last-used timestamps and latest health results</p></div><span className="rounded-full border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-400">{keys.length} saved keys</span></div>
         {keys.length === 0 && <div className="rounded-xl border border-dashed border-slate-700 p-6 text-center"><HelpCircle className="mx-auto h-6 w-6 text-slate-500" /><p className="mt-2 text-sm text-slate-400">No personal provider keys saved.</p></div>}
         <div className="space-y-3">{keys.map((item) => {
-          const latest = health[item.provider];
+          const latest = health[item.id];
           return <div key={item.id} className="rounded-xl border border-slate-700/70 bg-slate-950/35 p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div><div className="flex items-center gap-2"><span className="text-sm font-semibold capitalize text-white">{item.provider}</span><span className="rounded-full border border-emerald-400/20 bg-emerald-400/5 px-2 py-0.5 text-[10px] text-emerald-200">encrypted</span>{latest && <span className={`rounded-full px-2 py-0.5 text-[10px] ${latest.ok ? "bg-emerald-400/10 text-emerald-200" : "bg-rose-400/10 text-rose-200"}`}>{latest.ok ? "healthy" : "check failed"}</span>}</div><p className="mt-1 text-[10px] text-slate-500">Last used: {item.lastUsedAt ? new Date(item.lastUsedAt).toLocaleString() : "Not used yet"}</p></div>
-              <div className="flex flex-wrap gap-2"><button type="button" disabled={checking === item.provider} onClick={() => void test(item.provider)} className="rounded-lg border border-cyan-400/20 px-3 py-2 text-xs text-cyan-200 hover:bg-cyan-400/5 disabled:opacity-50">{checking === item.provider ? "Checking…" : "Check health"}</button><button type="button" onClick={() => void remove(item.provider)} className="rounded-lg border border-rose-400/15 px-3 py-2 text-xs text-rose-300 hover:bg-rose-400/5"><Trash2 className="mr-1 inline h-3.5 w-3.5" />Remove</button></div>
+              <div><div className="flex items-center gap-2"><span className="text-sm font-semibold text-white">{item.label}</span><span className="text-xs capitalize text-slate-400">{item.provider}</span><span className="rounded-full border border-emerald-400/20 bg-emerald-400/5 px-2 py-0.5 text-[10px] text-emerald-200">encrypted</span>{item.isDefault && <span className="rounded-full border border-cyan-400/20 bg-cyan-400/5 px-2 py-0.5 text-[10px] text-cyan-200">active</span>}{latest && <span className={`rounded-full px-2 py-0.5 text-[10px] ${latest.ok ? "bg-emerald-400/10 text-emerald-200" : "bg-rose-400/10 text-rose-200"}`}>{latest.ok ? "healthy" : "check failed"}</span>}</div><p className="mt-1 text-[10px] text-slate-500">Last used: {item.lastUsedAt ? new Date(item.lastUsedAt).toLocaleString() : "Not used yet"}</p></div>
+              <div className="flex flex-wrap gap-2"><button type="button" disabled={checking === item.id} onClick={() => void test(item.provider, undefined, item.id)} className="rounded-lg border border-cyan-400/20 px-3 py-2 text-xs text-cyan-200 hover:bg-cyan-400/5 disabled:opacity-50">{checking === item.id ? "Checking…" : "Check health"}</button>{!item.isDefault && <button type="button" onClick={() => void setActive(item.id)} className="rounded-lg border border-emerald-400/20 px-3 py-2 text-xs text-emerald-200 hover:bg-emerald-400/5">Set active</button>}<button type="button" onClick={() => void remove(item.id)} className="rounded-lg border border-rose-400/15 px-3 py-2 text-xs text-rose-300 hover:bg-rose-400/5"><Trash2 className="mr-1 inline h-3.5 w-3.5" />Remove</button></div>
             </div>
             {latest && <div className="mt-3 border-t border-slate-800 pt-3 text-[11px] text-slate-400">
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1"><span className="inline-flex items-center gap-1.5">{latest.ok ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-300" /> : <XCircle className="h-3.5 w-3.5 text-rose-300" />}{latest.message}</span><span>{latest.latencyMs} ms</span>{latest.modelCount != null && <span>{latest.modelCount} models returned</span>}<span className="text-cyan-200">{quotaLabel(latest)}</span></div>
