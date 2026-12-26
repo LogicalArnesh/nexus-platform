@@ -5,6 +5,31 @@ import { importForgeProviderActivities, loadLyftaApiKey } from "@/lib/forge/inte
 
 const requestSchema = z.object({ page: z.number().int().min(1).max(100).default(1) });
 
+const BODY_PARTS: Record<string, string> = {
+  "1": "Thighs", "2": "Chest", "3": "Hips", "4": "Back", "5": "Upper arms",
+  "6": "Shoulders", "7": "Forearms", "8": "Calves", "9": "Neck", "10": "Cardio",
+  "11": "Full body", "12": "Waist", "13": "Plyometrics", "14": "Weightlifting",
+  "15": "Yoga", "16": "Stretching", "17": "Biceps", "18": "Triceps",
+  "19": "Quadriceps", "20": "Hamstrings",
+};
+const MUSCLES: Record<string, string> = {
+  "2": "Adductor Longus", "3": "Adductor Magnus", "4": "Biceps Brachii",
+  "5": "Brachialis", "6": "Brachioradialis", "7": "Deep Hip External Rotators",
+  "8": "Anterior Deltoid", "9": "Lateral Deltoid", "10": "Posterior Deltoid",
+  "11": "Erector Spinae", "12": "Gastrocnemius", "13": "Gluteus Maximus",
+  "14": "Gluteus Medius", "15": "Gluteus Minimus", "16": "Gracilis",
+  "17": "Hamstrings", "18": "Iliopsoas", "19": "Infraspinatus",
+  "20": "Latissimus Dorsi", "21": "Levator Scapulae", "22": "Obliques",
+  "23": "Pectineous", "24": "Pectoralis Major (Clavicular)", "25": "Pectoralis Major (Sternal)",
+  "26": "Popliteus", "27": "Quadriceps", "28": "Rectus Abdominis",
+  "29": "Sartorius", "30": "Serratus Ante", "31": "Serratus Anterior",
+  "32": "Soleus", "33": "Splenius", "34": "Sternocleidomastoid",
+  "35": "Subscapularis", "36": "Tensor Fasciae Latae", "37": "Teres Major",
+  "38": "Teres Minor", "39": "Tibialis Anterior", "40": "Transverse Abdominis",
+  "41": "Lower Trapezius", "42": "Middle Trapezius", "43": "Upper Trapezius",
+  "44": "Triceps Brachii", "45": "Wrist Extensors", "46": "Wrist Flexors",
+};
+
 function workoutDate(value: unknown) {
   const raw = String(value || "");
   const date = raw.slice(0, 10);
@@ -21,6 +46,17 @@ function positiveNumber(value: unknown) {
   const number = Number(value);
   return Number.isFinite(number) && number > 0 ? number : undefined;
 }
+function idList(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map((item) => String(item));
+  if (typeof value !== "string" || !value.trim()) return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.map((item) => String(item)) : [];
+  } catch { return []; }
+}
+function mappedNames(value: unknown, dictionary: Record<string, string>): string[] {
+  return idList(value).map((id) => dictionary[id]).filter((name): name is string => Boolean(name));
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -31,42 +67,68 @@ export async function POST(request: NextRequest) {
     const apiKey = await loadLyftaApiKey(user.id);
     if (!apiKey) return NextResponse.json({ error: "Connect Lyfta before syncing." }, { status: 409 });
 
-    const today = new Date().toISOString().slice(0, 10);
-    const from = new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10);
     const url = new URL("https://my.lyfta.app/api/v1/workouts");
     url.searchParams.set("limit", "100");
     url.searchParams.set("page", String(parsed.data.page));
-    url.searchParams.set("from", from);
-    url.searchParams.set("to", today);
+    // No date filter: the API otherwise returns only the chosen date window.
     const response = await fetch(url, {
       headers: { Authorization: "Bearer " + apiKey, Accept: "application/json" },
       cache: "no-store",
       signal: AbortSignal.timeout(20000),
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
+    if (!response.ok || data?.status === false) {
       const status = response.status === 429 ? 429 : response.status === 401 || response.status === 403 ? 422 : 502;
       const message = response.status === 429 ? "Lyfta rate limit reached. Try again later."
         : status === 422 ? "Lyfta no longer accepts this API key. Reconnect it."
-        : "Lyfta could not return your workouts.";
+        : String(data?.message || "Lyfta could not return your workouts.");
       return NextResponse.json({ error: message }, { status });
+    }
+
+    // Lyfta's performed-exercises endpoint provides body-part and target-muscle IDs.
+    // If metadata is temporarily unavailable, keep importing the workouts without labels.
+    const exerciseIndex = new Map<string, any>();
+    try {
+      const catalogUrl = new URL("https://my.lyfta.app/api/v1/exercises");
+      catalogUrl.searchParams.set("limit", "100");
+      catalogUrl.searchParams.set("page", "1");
+      const catalogResponse = await fetch(catalogUrl, {
+        headers: { Authorization: "Bearer " + apiKey, Accept: "application/json" },
+        cache: "no-store",
+        signal: AbortSignal.timeout(12000),
+      });
+      if (catalogResponse.ok) {
+        const catalog = await catalogResponse.json().catch(() => ({}));
+        for (const exercise of Array.isArray(catalog?.exercises) ? catalog.exercises : []) {
+          if (exercise?.id != null) exerciseIndex.set(String(exercise.id), exercise);
+        }
+      }
+    } catch (catalogError) {
+      console.warn("[api/forge/lyfta/sync] Exercise metadata unavailable; importing workout records without muscle tags.", catalogError);
     }
 
     const workouts = Array.isArray(data.workouts) ? data.workouts : [];
     const items = workouts.flatMap((workout: any) => {
       if (workout?.id == null) return [];
-      const exerciseDetails = Array.isArray(workout.exercises) ? workout.exercises.slice(0, 40).map((exercise: any) => ({
-        name: String(exercise.excercise_name || exercise.exercise_name || "Exercise").slice(0, 120),
-        exerciseType: String(exercise.exercise_type || ""),
-        sets: (Array.isArray(exercise.sets) ? exercise.sets : []).slice(0, 50).map((set: any) => ({
-          reps: set.reps == null ? null : String(set.reps).slice(0, 20),
-          weight: set.weight == null ? null : String(set.weight).slice(0, 20),
-          duration: set.duration == null ? null : String(set.duration).slice(0, 30),
-          distance: set.distance == null ? null : String(set.distance).slice(0, 30),
-          completed: typeof set.is_completed === "boolean" ? set.is_completed : null,
-          rir: set.rir == null ? null : String(set.rir).slice(0, 20),
-        })),
-      })) : [];
+      const exerciseDetails = Array.isArray(workout.exercises) ? workout.exercises.slice(0, 40).map((exercise: any) => {
+        const catalog = exerciseIndex.get(String(exercise.exercise_id ?? ""));
+        return {
+          exerciseId: exercise.exercise_id == null ? null : String(exercise.exercise_id),
+          name: String(exercise.excercise_name || exercise.exercise_name || catalog?.name || "Exercise").slice(0, 120),
+          exerciseType: String(exercise.exercise_type || catalog?.exercise_type || ""),
+          bodyParts: mappedNames(catalog?.body_part_id, BODY_PARTS),
+          targetMuscles: mappedNames(catalog?.Target_muscles_id, MUSCLES),
+          synergistMuscles: mappedNames(catalog?.Synergist_muscles_id, MUSCLES),
+          sets: (Array.isArray(exercise.sets) ? exercise.sets : []).slice(0, 50).map((set: any) => ({
+            reps: set.reps == null ? null : String(set.reps).slice(0, 20),
+            weight: set.weight == null ? null : String(set.weight).slice(0, 20),
+            duration: set.duration == null ? null : String(set.duration).slice(0, 30),
+            distance: set.distance == null ? null : String(set.distance).slice(0, 30),
+            completed: typeof set.is_completed === "boolean" ? set.is_completed : null,
+            rir: set.rir == null ? null : String(set.rir).slice(0, 20),
+          })),
+        };
+      }) : [];
       const rawVolume = positiveNumber(workout.total_volume);
       const unit = String(workout.weight_unit || "").toLowerCase();
       const volumeKg = rawVolume && unit === "kg" ? rawVolume
@@ -99,15 +161,17 @@ export async function POST(request: NextRequest) {
       }];
     });
     const result = await importForgeProviderActivities(user.id, "lyfta", items);
-    const totalPages = Number(data.total_pages || 1);
+    const totalPages = Math.max(1, Number(data.total_pages) || 1);
     const nextPage = parsed.data.page < totalPages ? parsed.data.page + 1 : 1;
     return NextResponse.json({
       ok: true, provider: "lyfta", page: parsed.data.page, totalPages,
       hasMore: parsed.data.page < totalPages,
       nextPage,
+      received: workouts.length,
       imported: result.imported, skipped: result.skipped,
       totalRecords: Number(data.total_records || 0),
-    }, { headers: { "Cache-Control": "no-store" } });
+      taggedExercises: exerciseIndex.size,
+    }, { headers: { "Cache-Control": "no-store, private" } });
   } catch (error) {
     console.error("[api/forge/lyfta/sync]", error);
     return NextResponse.json({

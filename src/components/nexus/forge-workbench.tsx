@@ -140,6 +140,32 @@ export function ForgeWorkbench() {
     const selected = entries.filter((entry) => entry.payload.type === "workout" && entry.payload.date >= startKey && entry.payload.date <= endKey);
     return { week: start.toLocaleDateString(undefined, { day: "numeric", month: "short" }), minutes: selected.reduce((sum, entry) => sum + entry.payload.durationMinutes, 0), sessions: selected.length };
   }), [entries]);
+  const muscleExposure = useMemo(() => {
+    const groups = new Map<string, { sessions: Set<string>; sets: number; lastDate: string; exercises: Set<string> }>();
+    for (const entry of entries) {
+      if (entry.payload.provider !== "lyfta") continue;
+      const details = entry.payload.providerDetails as Record<string, unknown> | undefined;
+      const exercises = Array.isArray(details?.exercises) ? details.exercises as any[] : [];
+      for (const exercise of exercises) {
+        const tags = [...new Set([
+          ...(Array.isArray(exercise.targetMuscles) ? exercise.targetMuscles : []),
+          ...(Array.isArray(exercise.bodyParts) ? exercise.bodyParts : []),
+        ].filter((tag): tag is string => typeof tag === "string" && tag.length > 0))];
+        for (const tag of tags) {
+          const current = groups.get(tag) || { sessions: new Set<string>(), sets: 0, lastDate: "", exercises: new Set<string>() };
+          current.sessions.add(entry.id);
+          current.sets += Array.isArray(exercise.sets) ? exercise.sets.length : 0;
+          current.lastDate = current.lastDate > entry.payload.date ? current.lastDate : entry.payload.date;
+          if (exercise.name) current.exercises.add(String(exercise.name));
+          groups.set(tag, current);
+        }
+      }
+    }
+    return Array.from(groups.entries()).map(([name, item]) => ({
+      name, sessions: item.sessions.size, sets: item.sets, lastDate: item.lastDate,
+      exercises: Array.from(item.exercises).slice(0, 4),
+    })).sort((a, b) => b.sessions - a.sessions || b.sets - a.sets || a.name.localeCompare(b.name));
+  }, [entries]);
   const dailyChart = useMemo(() => Array.from({ length: 14 }, (_, index) => {
     const date = new Date(); date.setDate(date.getDate() - (13 - index));
     const key = localDate(date), selected = entries.filter((entry) => entry.payload.date === key);
@@ -242,18 +268,31 @@ export function ForgeWorkbench() {
   async function generateReflection() {
     setBusy("ai"); setError(""); setReflection(""); setNotice("");
     try {
-      const context = entries.slice(0, 30).map((entry) => ({
-        date: entry.payload.date, type: entry.payload.type, category: entry.payload.category,
-        durationMinutes: entry.payload.durationMinutes, sleepQuality: entry.payload.sleepQuality,
-        energy: entry.payload.energy, notes: entry.payload.notes,
-      }));
+      const context = entries.slice(0, 20).map((entry) => {
+        const details = entry.payload.providerDetails as Record<string, unknown> | undefined;
+        const exercises = Array.isArray(details?.exercises) ? (details.exercises as any[]).slice(0, 8).map((exercise) => ({
+          name: String(exercise.name || "Exercise"),
+          bodyParts: Array.isArray(exercise.bodyParts) ? exercise.bodyParts : [],
+          targetMuscles: Array.isArray(exercise.targetMuscles) ? exercise.targetMuscles : [],
+          sets: (Array.isArray(exercise.sets) ? exercise.sets : []).slice(0, 8).map((set: any) => ({
+            weight: set.weight ?? null, reps: set.reps ?? null, rir: set.rir ?? null,
+            completed: set.completed ?? null,
+          })),
+        })) : [];
+        return {
+          date: entry.payload.date, type: entry.payload.type, category: entry.payload.category,
+          provider: entry.payload.provider || "manual", durationMinutes: entry.payload.durationMinutes,
+          sleepQuality: entry.payload.sleepQuality, energy: entry.payload.energy,
+          notes: entry.payload.notes, exercises,
+        };
+      });
       if (!context.length) throw new Error("Log a few activities first.");
       const response = await fetch("/api/ai/chat", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           provider: "auto", agentId: "researcher", useCase: "Forge activity journal reflection",
           messages: [{ role: "user", content:
-            "Summarize only patterns visible in this personal activity journal: activity consistency, logged rest days, and the user's own sleep-quality and energy ratings. Do not diagnose, calculate a medical readiness score, prescribe a training schedule or workout intensity, or discuss weight, calories, or body appearance. State that the summary is not medical advice. If notes mention pain, illness, dizziness, or significant fatigue, suggest discussing it with a trusted adult or qualified health professional. Keep the answer calm and non-judgmental. Data: " + JSON.stringify(context)
+            "Act as a cautious activity-log analyst, not a medical professional or personal trainer. Use only the supplied records. Report: (1) activity consistency and rest-day pattern; (2) Lyfta body-part and target-muscle exposure, using only the provided metadata and counting recorded sessions/sets; (3) exercise performance trends only where the same exercise and comparable units have enough records. Never describe training exposure as healing, recovery, tissue repair, or a percent healed. State clearly that Lyfta workouts cannot measure how much an injury or body part has healed. Do not diagnose, estimate injury healing, assign a medical readiness score, prescribe a workout or training schedule, recommend adding weight/sets/reps, or tell the user to train through pain. If asked whether to increase weight, say the app cannot safely clear a load increase; keep to the existing age-appropriate plan and ask a qualified coach or trusted adult to review technique and progression first. If notes mention pain, illness, dizziness, or unusual fatigue, advise pausing the affected activity and speaking with a trusted adult and qualified health professional. Do not discuss body appearance, calories, or weight loss. Keep the answer calm, specific, and non-judgmental. Label missing data. Data: " + JSON.stringify(context)
           }],
         }),
       });
@@ -286,25 +325,58 @@ export function ForgeWorkbench() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not connect Lyfta.");
       setLyftaApiKey("");
-      setNotice("Lyfta key validated and stored encrypted in your NEXUS account.");
+      setNotice("Lyfta key validated and stored securely. Importing your workout history now…");
       await refreshConnections();
+      await syncLyfta(1);
     } catch (e) { setError(e instanceof Error ? e.message : "Could not connect Lyfta."); }
     finally { setConnectionBusy(""); }
   }
-  async function syncLyfta() {
+  async function syncLyfta(startPage = lyftaPage) {
     setConnectionBusy("lyfta-sync"); setError(""); setNotice("");
+    let page = startPage;
+    let imported = 0;
+    let skipped = 0;
+    let received = 0;
+    let pageCount = 0;
+    let hasMore = true;
+    let totalRecords = 0;
+    const maxPagesPerRun = 20;
     try {
-      const response = await fetch("/api/forge/lyfta/sync", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ page: lyftaPage }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Lyfta sync failed.");
-      setLyftaPage(Number(data.nextPage || 1));
-      setSyncSummary("Lyfta page " + data.page + " of " + data.totalPages + ": imported " + data.imported + ", already present or skipped " + data.skipped + ".");
+      while (hasMore && pageCount < maxPagesPerRun) {
+        const response = await fetch("/api/forge/lyfta/sync", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ page }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Lyfta sync failed.");
+        imported += Number(data.imported || 0);
+        skipped += Number(data.skipped || 0);
+        received += Number(data.received || 0);
+        totalRecords = Number(data.totalRecords || totalRecords);
+        pageCount += 1;
+        hasMore = Boolean(data.hasMore);
+        page = Number(data.nextPage || 1);
+        setLyftaPage(hasMore ? page : 1);
+        setSyncSummary("Lyfta import in progress · page " + data.page + " of " + data.totalPages + " · " + imported + " new workouts imported.");
+      }
       await refresh();
-    } catch (e) { setError(e instanceof Error ? e.message : "Lyfta sync failed."); }
-    finally { setConnectionBusy(""); }
+      if (received === 0 && totalRecords === 0) {
+        setSyncSummary("Lyfta is connected, but the API returned no workouts for this account. Check that the connected Lyfta account contains saved workouts.");
+        setNotice("Lyfta connection is valid; no workout records were returned.");
+      } else if (hasMore) {
+        setSyncSummary("Imported " + imported + " new Lyfta workouts across " + pageCount + " pages. More history remains; continue from page " + page + ".");
+        setNotice("Partial Lyfta history import completed. Continue the sync to load older workouts.");
+        setView("activity");
+      } else {
+        setSyncSummary("Lyfta history sync complete · " + received + " records received · " + imported + " new workouts imported · " + skipped + " already present or skipped · " + totalRecords + " total records reported by Lyfta.");
+        setNotice("Lyfta history imported. Open Progress to see the body-part and exercise trends.");
+        setView("activity");
+      }
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "Lyfta sync failed.";
+      setError(message);
+      if (imported > 0) setNotice("A partial Lyfta import was saved (" + imported + " new workouts). You can continue syncing.");
+    } finally { setConnectionBusy(""); }
   }
   async function disconnectLyfta() {
     setConnectionBusy("lyfta-disconnect"); setError(""); setNotice("");
@@ -391,9 +463,9 @@ export function ForgeWorkbench() {
             <p className="mt-4 max-w-2xl text-xs leading-5 text-slate-400">These are averages of your own check-ins, not a medical or recovery score. Use them as journal context, not as a rule for whether you should exercise.</p>
           </article>
           <article className={panel}>
-            <div className="flex items-center justify-between gap-2"><h2 className="font-semibold text-white">NEXUS AI reflection</h2><Sparkles className="h-4 w-4 text-cyan-200" /></div>
-            <p className="mt-2 text-xs leading-5 text-slate-400">NEXUS AI can summarize patterns in your recent logs. Your entries are sent to the configured AI provider only when you press the button.</p>
-            <button className={primary + " mt-4"} onClick={() => void generateReflection()} disabled={busy !== "" || entries.length === 0}><Sparkles className="h-4 w-4" />{busy === "ai" ? "Generating…" : "Generate reflection"}</button>
+            <div className="flex items-center justify-between gap-2"><h2 className="font-semibold text-white">NEXUS AI training insights</h2><Sparkles className="h-4 w-4 text-cyan-200" /></div>
+            <p className="mt-2 text-xs leading-5 text-slate-400">Analyses Lyfta exercise records, tagged muscle groups, training consistency and your own check-ins. It cannot measure injury healing or clear you to increase a weight. Your entries are sent to the configured AI provider only when you press the button.</p>
+            <button className={primary + " mt-4"} onClick={() => void generateReflection()} disabled={busy !== "" || entries.length === 0}><Sparkles className="h-4 w-4" />{busy === "ai" ? "Analysing…" : "Analyse training logs"}</button>
             {reflection && <div className="mt-4 max-h-72 overflow-auto whitespace-pre-wrap rounded-xl border border-slate-700 bg-slate-950/70 p-3 text-xs leading-5 text-slate-300">{reflection}</div>}
           </article>
         </section>
@@ -429,7 +501,7 @@ export function ForgeWorkbench() {
             <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p className="font-medium text-slate-100">{entry.payload.type === "rest" ? "Rest / recovery" : entry.name}</p>{entry.payload.provider && <span className="rounded border border-cyan-400/20 bg-cyan-400/5 px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-cyan-200">Synced · {entry.payload.provider}</span>}</div><p className="mt-1 text-xs text-slate-500">{prettyDate(entry.payload.date)} · {entry.payload.category} · sleep {entry.payload.sleepQuality == null ? "not logged" : entry.payload.sleepQuality + "/10"} · energy {entry.payload.energy == null ? "not logged" : entry.payload.energy + "/10"}</p>{entry.payload.notes && <p className="mt-1 break-words text-xs text-slate-400">{entry.payload.notes}</p>}</div>
             <div className="flex items-center gap-3"><div className="text-right text-xs text-slate-400">{entry.payload.durationMinutes ? entry.payload.durationMinutes + " min" : "—"}{entry.payload.volumeKg ? <p>{entry.payload.volumeKg} kg</p> : null}{entry.payload.distanceKm ? <p>{entry.payload.distanceKm} km</p> : null}</div><button title="Delete entry" aria-label="Delete entry" className="rounded-lg p-2 text-slate-600 hover:bg-rose-400/10 hover:text-rose-300" onClick={() => void deleteEntry(entry)}><Trash2 className="h-4 w-4" /></button></div>
           </div>
-          {entry.payload.provider === "lyfta" && Array.isArray(entry.payload.providerDetails?.exercises) && <details className="mt-3 rounded-xl border border-slate-800 bg-slate-950/40 p-3"><summary className="cursor-pointer text-xs font-medium text-cyan-200">View exercise and set breakdown</summary><div className="mt-3 space-y-3">{(entry.payload.providerDetails.exercises as Array<{ name?: string; sets?: Array<{ reps?: string | null; weight?: string | null; duration?: string | null; distance?: string | null; completed?: boolean | null }> }>).map((exercise, exerciseIndex) => <div key={exerciseIndex}><p className="text-xs font-semibold text-slate-200">{exercise.name || "Exercise"}</p><div className="mt-1 flex flex-wrap gap-1.5">{(exercise.sets || []).map((set, setIndex) => <span key={setIndex} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] text-slate-300">Set {setIndex + 1}: {[set.weight ? set.weight + " " + String(entry.payload.providerDetails?.weightUnit || "") : "", set.reps ? set.reps + " reps" : "", set.duration ? set.duration : "", set.distance ? set.distance : ""].filter(Boolean).join(" × ") || "Recorded"}{set.completed === true ? " · done" : ""}</span>)}</div></div>)}</div></details>}
+          {entry.payload.provider === "lyfta" && Array.isArray(entry.payload.providerDetails?.exercises) && <details className="mt-3 rounded-xl border border-slate-800 bg-slate-950/40 p-3"><summary className="cursor-pointer text-xs font-medium text-cyan-200">View exercise and set breakdown</summary><div className="mt-3 space-y-3">{(entry.payload.providerDetails.exercises as Array<{ name?: string; bodyParts?: string[]; targetMuscles?: string[]; sets?: Array<{ reps?: string | null; weight?: string | null; duration?: string | null; distance?: string | null; completed?: boolean | null }> }>).map((exercise, exerciseIndex) => <div key={exerciseIndex}><p className="text-xs font-semibold text-slate-200">{exercise.name || "Exercise"}</p>{((exercise.bodyParts?.length || 0) + (exercise.targetMuscles?.length || 0) > 0) && <p className="mt-1 text-[10px] text-cyan-200/80">{[...(exercise.bodyParts || []), ...(exercise.targetMuscles || [])].join(" · ")}</p>}<div className="mt-1 flex flex-wrap gap-1.5">{(exercise.sets || []).map((set, setIndex) => <span key={setIndex} className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] text-slate-300">Set {setIndex + 1}: {[set.weight ? set.weight + " " + String(entry.payload.providerDetails?.weightUnit || "") : "", set.reps ? set.reps + " reps" : "", set.duration ? set.duration : "", set.distance ? set.distance : ""].filter(Boolean).join(" × ") || "Recorded"}{set.completed === true ? " · done" : ""}</span>)}</div></div>)}</div></details>}
         </article>)}</div>
         {!visibleEntries.length && <p className="py-8 text-center text-sm text-slate-500">No matching entries.</p>}
       </section>}
@@ -438,6 +510,10 @@ export function ForgeWorkbench() {
         <article className={panel}><h2 className="mb-4 font-semibold text-white">Weekly activity minutes</h2><div className="h-72"><ResponsiveContainer width="100%" height="100%"><BarChart data={weeklyChart}><CartesianGrid stroke="#1e293b" strokeDasharray="3 3" vertical={false} /><XAxis dataKey="week" stroke="#64748b" /><YAxis stroke="#64748b" /><Tooltip contentStyle={{ background: "#0b1220", border: "1px solid #334155", borderRadius: 12 }} /><Bar dataKey="minutes" name="Minutes" fill="#34d399" radius={[6, 6, 0, 0]} /></BarChart></ResponsiveContainer></div></article>
         <article className={panel}><h2 className="mb-4 font-semibold text-white">Logged sessions per week</h2><div className="h-72"><ResponsiveContainer width="100%" height="100%"><LineChart data={weeklyChart}><CartesianGrid stroke="#1e293b" strokeDasharray="3 3" vertical={false} /><XAxis dataKey="week" stroke="#64748b" /><YAxis allowDecimals={false} stroke="#64748b" /><Tooltip contentStyle={{ background: "#0b1220", border: "1px solid #334155", borderRadius: 12 }} /><Line dataKey="sessions" name="Sessions" stroke="#22d3ee" strokeWidth={2.5} dot={{ r: 3 }} /></LineChart></ResponsiveContainer></div></article>
         <article className={panel + " xl:col-span-2"}><h2 className="mb-3 font-semibold text-white">Journal totals</h2><div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{[{ label: "Activities", value: workouts.length }, { label: "Rest entries", value: rests.length }, { label: "Logged minutes", value: workouts.reduce((sum, item) => sum + item.payload.durationMinutes, 0) }, { label: "Total entries", value: entries.length }].map((item) => <div key={item.label} className="rounded-xl border border-slate-800 bg-slate-950/50 p-3"><p className="text-[10px] uppercase tracking-wider text-slate-500">{item.label}</p><p className="mt-1 text-2xl font-semibold text-white">{item.value}</p></div>)}</div></article>
+        <article className={panel + " xl:col-span-2"}>
+          <div className="mb-4"><h2 className="font-semibold text-white">Lyfta body-part and muscle exposure</h2><p className="mt-1 text-xs leading-5 text-slate-500">Counts Lyfta-tagged body areas and target muscles, with recorded sessions, sets and last-trained dates. It shows training exposure only—not how much tissue has healed.</p></div>
+          {muscleExposure.length ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{muscleExposure.map((item) => <div key={item.name} className="rounded-xl border border-slate-800 bg-slate-950/50 p-3"><p className="font-medium text-slate-100">{item.name}</p><div className="mt-2 flex gap-4 text-xs text-slate-400"><span>{item.sessions} sessions</span><span>{item.sets} sets logged</span></div><p className="mt-1 text-[10px] text-slate-500">Last trained: {prettyDate(item.lastDate)}</p>{item.exercises.length > 0 && <p className="mt-2 text-[10px] text-slate-500">{item.exercises.join(" · ")}</p>}</div>)}</div> : <p className="rounded-xl border border-slate-800 bg-slate-950/40 p-4 text-sm text-slate-400">No Lyfta muscle tags are available yet. Sync Lyfta workout history; areas appear when Lyfta provides exercise metadata.</p>}
+        </article>
       </section>}
 
       {view === "calendar" && <section className={panel}>
@@ -459,7 +535,7 @@ export function ForgeWorkbench() {
             {connectionsLoading ? <p className="mt-4 text-xs text-slate-500">Checking connection…</p> : <>
               {connections?.strava.connected && <p className="mt-4 text-xs text-slate-400">Connected account: <span className="text-slate-200">{connections.strava.displayName || "Strava athlete"}</span>{connections.strava.athleteId ? " · ID " + connections.strava.athleteId : ""}</p>}
               {!connections?.strava.configured && <div className="mt-4 rounded-xl border border-amber-400/20 bg-amber-400/5 p-3 text-xs leading-5 text-amber-100">Strava application credentials are not set on the NEXUS server. Add <code>STRAVA_CLIENT_ID</code>, <code>STRAVA_CLIENT_SECRET</code> and <code>STRAVA_REDIRECT_URI</code> in Vercel. Callback URL: <span className="break-all">https://nexusai-three-mauve.vercel.app/api/forge/strava/callback</span></div>}
-              <p className="mt-3 text-xs leading-5 text-slate-400">Authorize read access to your activities. Forge imports one page at a time, up to 100 activities per page, covering the last 12 months. Re-syncing skips activities already imported.</p>
+              <p className="mt-3 text-xs leading-5 text-slate-400">Authorize read access to your activities. Forge imports up to 100 activities per page from the last 12 months. Re-syncing skips activities already imported.</p>
               <div className="mt-4 flex flex-wrap gap-2">
                 {!connections?.strava.connected
                   ? <button className={primary} onClick={connectStrava} disabled={!connections?.strava.configured}><ExternalLink className="h-4 w-4" />Connect Strava</button>
@@ -478,7 +554,7 @@ export function ForgeWorkbench() {
             <p className="mt-2 text-[10px] leading-4 text-slate-500">Generate a personal API key in Lyfta API settings. Lyfta shows it once; generating a new one replaces the previous active key. Forge sends it only to its server for validation and encrypted storage.</p>
             <div className="mt-4 flex flex-wrap gap-2">
               <button className={primary} onClick={() => void saveLyftaKey()} disabled={!lyftaApiKey.trim() || connectionBusy !== ""}>{connectionBusy === "lyfta-save" ? "Validating…" : connections?.lyfta.connected ? "Update Lyfta key" : "Connect Lyfta"}</button>
-              {connections?.lyfta.connected && <><button className={secondary} onClick={() => void syncLyfta()} disabled={connectionBusy !== ""}><RefreshCw className={"h-4 w-4 " + (connectionBusy === "lyfta-sync" ? "animate-spin" : "")} />{connectionBusy === "lyfta-sync" ? "Syncing…" : (lyftaPage > 1 ? "Sync next page · " + lyftaPage : "Sync Lyfta workouts")}</button><button className={secondary} onClick={() => void disconnectLyfta()} disabled={connectionBusy !== ""}><Unplug className="h-4 w-4" />Disconnect</button></>}
+              {connections?.lyfta.connected && <><button className={secondary} onClick={() => void syncLyfta()} disabled={connectionBusy !== ""}><RefreshCw className={"h-4 w-4 " + (connectionBusy === "lyfta-sync" ? "animate-spin" : "")} />{connectionBusy === "lyfta-sync" ? "Syncing history…" : (lyftaPage > 1 ? "Sync more history · page " + lyftaPage : "Sync all Lyfta workouts")}</button><button className={secondary} onClick={() => void disconnectLyfta()} disabled={connectionBusy !== ""}><Unplug className="h-4 w-4" />Disconnect</button></>}
             </div>
             <a className="mt-3 inline-block text-xs text-cyan-200 hover:underline" href="https://my.lyfta.app/community/api" target="_blank" rel="noreferrer">Lyfta API settings and documentation ↗</a>
           </article>
