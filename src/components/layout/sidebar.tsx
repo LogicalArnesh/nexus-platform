@@ -3,13 +3,14 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard, Calendar, QrCode, Bot, Mail, ScanLine, Globe, Key,
-  BarChart3, Sparkles, Users, HelpCircle, Activity, Grid3X3, Workflow,
+  BarChart3, Sparkles, Users, HelpCircle, Activity, Grid3X3, Workflow, Dumbbell,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const links = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
   { href: "/dashboard/apps", label: "Mini-app studio", icon: Grid3X3 },
+  { href: "/dashboard/apps/forge", label: "Forge Fitness", icon: Dumbbell },
   { href: "/dashboard/control-room", label: "AI Control Room", icon: Activity },
   { href: "/workspace/demo/events", label: "Events", icon: Calendar },
   { href: "/workspace/demo/passes", label: "Passes", icon: QrCode },

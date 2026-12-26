@@ -1,6 +1,6 @@
 # NEXUS Platform
 
-**One platform. Twelve focused workspaces. One AI Control Room. Private file sharing built in.**
+**One platform. Thirteen focused workspaces. One AI Control Room. Private file sharing built in.**
 
 NEXUS is a modular AI and operations platform built with Next.js. It brings together AI-assisted tools, provider observability, document workspaces, team collaboration, timeline planning, event/QR foundations and a public file-transfer service.
 
@@ -20,11 +20,11 @@ NEXUS is a modular AI and operations platform built with Next.js. It brings toge
 | **NEXUS Dashboard** | Main workspace, navigation and product overview |
 | **AI Control Room** | Provider health, models, requests, latency, token counts and traces |
 | **API Key Vault** | Provider credential validation, encrypted-at-rest storage and last-used information |
-| **12 mini-app workspaces** | Focused tools for operations, research, design, workflows, documents, analytics and development |
+| **13 mini-app workspaces** | Focused tools for operations, research, design, workflows, documents, analytics and development |
 | **NEXUS Dropbox** | Public no-login file transfers with private storage, QR links, access codes and sender controls |
 | **Existing platform foundation** | Authentication, organizations, events, QR passes, usage and workspace persistence |
 
-## The 12 mini-app workspaces
+## The 13 mini-app workspaces
 
 Each workspace is reachable from **Dashboard → Apps**. Saved workspace data is user-scoped.
 
@@ -36,6 +36,7 @@ Each workspace is reachable from **Dashboard → Apps**. Saved workspace data is
 | **FLOWSTATE** | Workflow design | Node-based step planning, conditions, branches and local dry-runs |
 | **VAULT** | Document intelligence | Text/Markdown notes, tags, summaries and full-text search |
 | **PULSE** | Analytics | NEXUS request trends, token usage, provider/model mix, latency and failures |
+| **FORGE** | Fitness journal | Private activity/rest logs, manual sleep and energy check-ins, calendar, progress trends, JSON backup, opt-in AI reflection and email summary |
 | **CODETRACE** | Developer tools | Code and stack-trace analysis, likely root causes and debugging plans |
 | **SYNTHLAB** | Data experimentation | Structured synthetic-data and experiment workspace |
 | **TEAMSPACE** | Collaboration | Shared team workspace and project coordination records |
@@ -43,7 +44,7 @@ Each workspace is reachable from **Dashboard → Apps**. Saved workspace data is
 | **CHRONOS** | Timeline intelligence | Milestones, chronological records, categories and saved timelines |
 | **LOCALIQ** | Market intelligence | Manually collected market observations, competitor profiles and comparison notes |
 
-**Integration boundaries:** some workspaces create plans, drafts or saved records. Live scheduled probes, outbound notifications, external workflow execution, repository writes, OCR, web retrieval and third-party connectors require their respective workers, permissions or integrations. The interface does not label a saved definition as a live service check.
+**Integration boundaries:** some workspaces create plans, drafts or saved records. Live scheduled probes, outbound notifications, external workflow execution, repository writes, OCR, web retrieval and third-party connectors require their respective workers, permissions or integrations. FORGE currently supports manual watch data and does not claim Strava OAuth, Lyfta sync or Samsung Bluetooth pairing. The interface does not label a saved definition as a live service check.
 
 ---
 

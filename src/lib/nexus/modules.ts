@@ -5,6 +5,7 @@ export type NexusModuleId =
   | "flowstate"
   | "vault"
   | "pulse"
+  | "forge"
   | "codetrace"
   | "synthlab"
   | "teamspace"
@@ -65,6 +66,12 @@ export const NEXUS_MODULES: NexusModule[] = [
     longDescription: "Provider and model usage analytics based on successful and failed requests recorded by NEXUS. Provider-billed costs and remaining quotas appear only when the provider exposes those values to the configured credential.",
     icon: "chart-no-axes-combined", accent: "mint", category: "Intelligence", mode: "analytics",
     highlights: ["Request trends", "Token consumption", "Provider and model mix", "Latency and failures"],
+  },
+  {
+    id: "forge", name: "FORGE", eyebrow: "Fitness intelligence", description: "Keep an organized record of activity, rest, sleep check-ins and progress.",
+    longDescription: "A private activity journal inside your NEXUS account. Log workouts and rest days, record manual Samsung Watch sleep check-ins, review calendar and progress trends, export your records, and request an AI reflection. It does not provide medical assessments or prescribed training plans.",
+    icon: "dumbbell", accent: "mint", category: "Wellbeing", mode: "workspace",
+    highlights: ["Manual activity log", "Sleep and energy check-ins", "Progress charts", "Activity calendar"],
   },
   {
     id: "codetrace", name: "CODETRACE", eyebrow: "Developer tools", description: "Inspect code, understand errors and produce debugging plans.",
