@@ -44,9 +44,21 @@ Each workspace is reachable from **Dashboard → Apps**. Saved workspace data is
 | **CHRONOS** | Timeline intelligence | Milestones, chronological records, categories and saved timelines |
 | **LOCALIQ** | Market intelligence | Manually collected market observations, competitor profiles and comparison notes |
 
-**Integration boundaries:** some workspaces create plans, drafts or saved records. Live scheduled probes, outbound notifications, external workflow execution, repository writes, OCR, web retrieval and third-party connectors require their respective workers, permissions or integrations. FORGE currently supports manual watch data and does not claim Strava OAuth, Lyfta sync or Samsung Bluetooth pairing. The interface does not label a saved definition as a live service check.
+**Integration boundaries:** some workspaces create plans, drafts or saved records. Live scheduled probes, outbound notifications, external workflow execution, repository writes, OCR, web retrieval and third-party connectors require their respective workers, permissions or integrations. FORGE supports Strava OAuth activity import and Lyfta personal-key workout import when connected; Samsung Watch data remains manual and email reports are user-triggered.
 
 ---
+
+
+### FORGE — Strava, Lyfta and email
+
+Open **Dashboard → Forge Fitness → Connections**.
+
+- **Strava:** OAuth 2.0 authorization. Register a Strava application and set `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET` and `STRAVA_REDIRECT_URI` in the Vercel project. Set the Strava app's Authorization Callback Domain to the production hostname (without protocol or path), and set its callback URL to the value of `STRAVA_REDIRECT_URI`. Forge requests `read` and `activity:read_all`, stores access and refresh tokens encrypted on the server, refreshes expiring access tokens, and supports disconnect/revocation. Activity sync imports one page of up to 100 activities at a time from the last 12 months. Use the next-page action to continue; already imported activities are skipped.
+- **Lyfta:** Generate a personal API key in Lyfta's API settings and paste it into the Forge Connections panel. Forge validates it with `GET /api/v1/me`, encrypts it in the NEXUS database, and calls `GET /api/v1/workouts` server-side. One page of up to 100 workouts is imported at a time, including exercise names and set details. Lyfta shows a personal key only once; generating a replacement revokes the previous active key. Forge never sends the key to browser storage or returns the saved secret to the UI.
+- **Email:** the **Send 7-day report now** action sends to the signed-in NEXUS account email using the platform's configured Resend or SMTP transport. Reports include manual entries and synced Strava/Lyfta activity. This is on-demand delivery; recurring scheduled reports are not enabled. Configure `RESEND_API_KEY` or `SMTP_USER` plus `SMTP_APP_PASSWORD`.
+- **Samsung Watch:** sleep and energy values can be recorded manually. Direct Samsung Health/Bluetooth pairing is not included.
+
+Lyfta currently documents 60 requests/minute and 5,000 requests/day. Forge requests one page at a time rather than attempting a large background import. External provider data is retained as a NEXUS activity record; disconnecting a provider removes its stored credentials but does not erase activities already imported.
 
 ## NEXUS Dropbox — private transfers without login
 
@@ -176,6 +188,10 @@ Open http://localhost:3000.
 | BLOB_STORE_ID | Connected private Blob store identifier, when configured by Vercel |
 | ADMIN_EMAIL, ADMIN_PASSWORD | Optional platform-owner bootstrap |
 | SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_APP_PASSWORD, EMAIL_FROM | Outbound email settings for existing email features |
+| RESEND_API_KEY | Optional Resend email transport |
+| SECRETS_ENCRYPTION_KEY | Stable AES-256-GCM key for encrypted provider and OAuth credentials |
+| STRAVA_CLIENT_ID, STRAVA_CLIENT_SECRET | Strava OAuth application credentials (server only) |
+| STRAVA_REDIRECT_URI | Exact Strava OAuth callback URL registered in the Strava app |
 
 Never commit .env.local, database tokens, provider keys, Blob credentials, transfer management keys or access codes.
 
