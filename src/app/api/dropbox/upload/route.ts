@@ -27,6 +27,7 @@ export async function POST(req: NextRequest) {
           addRandomSuffix: false,
           allowOverwrite: false,
           ttlDays,
+          callbackUrl: new URL(req.nextUrl.pathname, req.nextUrl.origin).toString(),
           tokenPayload: JSON.stringify({ transferId: payload.transferId, fileId: payload.fileId, pathname }),
         };
       },
