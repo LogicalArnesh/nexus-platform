@@ -92,8 +92,8 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
     }
   }
 
-  console.log("[email:console]", { to, subject: input.subject, attachments: input.attachments?.length || 0 });
-  return { ok: true, id: `console-${Date.now()}`, provider: "console" };
+  console.warn("[email] delivery unavailable: configure RESEND_API_KEY or SMTP_USER/SMTP_APP_PASSWORD.");
+  return { ok: false, error: "Email delivery is not configured. Configure Resend or SMTP credentials and try again.", provider: "console" };
 }
 
 export function otpEmailHtml(opts: { code: string; fullName?: string; purpose?: string }) {
@@ -184,4 +184,43 @@ export function passDeliveryHtml(opts: {
   <p style="margin:0 0 16px;font-size:13px;color:#94A3B8;">Hi ${opts.attendeeName} \u2014 pass for <strong style="color:#F1F5F9;">${opts.eventName}</strong>.</p>
   <p style="text-align:center;margin:0;"><a href="${opts.verifyUrl}" style="display:inline-block;background:linear-gradient(90deg,#8B5CF6,#6366F1);color:#fff;text-decoration:none;padding:11px 20px;border-radius:9px;font-weight:600;font-size:12px;">View pass</a></p>
   </div></body></html>`;
+}
+
+function escapeEmailHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => {
+    const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+    return entities[character] || character;
+  });
+}
+
+export function loginSecurityEmailHtml(opts: {
+  fullName?: string | null;
+  ipAddress: string;
+  location: string;
+  userAgent: string;
+  occurredAt: string;
+  resetUrl: string;
+}) {
+  const name = opts.fullName ? escapeEmailHtml(opts.fullName) : "there";
+  const rows = [
+    ["Time (UTC)", opts.occurredAt],
+    ["IP address", opts.ipAddress],
+    ["Approximate location", opts.location],
+    ["Browser / device", opts.userAgent],
+  ].map(([label, value]) =>
+    `<tr><td style="padding:11px 12px;border-bottom:1px solid #d8dee4;color:#59636e;font-size:12px;width:38%;">${escapeEmailHtml(label)}</td><td style="padding:11px 12px;border-bottom:1px solid #d8dee4;color:#1f2328;font-size:12px;word-break:break-word;">${escapeEmailHtml(value)}</td></tr>`
+  ).join("");
+  const resetUrl = escapeEmailHtml(opts.resetUrl);
+  return `<!doctype html><html><body style="margin:0;padding:32px 16px;background:#f6f8fa;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#1f2328;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:#fff;border:1px solid #d1d9e0;border-radius:12px;overflow:hidden;">
+  <tr><td style="padding:22px 28px;background:#0d1117;color:#fff;"><div style="font-size:13px;font-weight:700;letter-spacing:2px;">NEXUS <span style="color:#3fb950;">SECURITY</span></div><div style="margin-top:6px;color:#adbac7;font-size:12px;">Account activity notification</div></td></tr>
+  <tr><td style="padding:30px 28px;"><div style="display:inline-block;padding:4px 9px;border:1px solid #1a7f37;border-radius:999px;background:#dafbe1;color:#116329;font-size:11px;font-weight:700;">NEW SIGN-IN</div>
+  <h1 style="margin:16px 0 10px;font-size:22px;line-height:1.3;color:#1f2328;">A sign-in to your account was successful</h1>
+  <p style="margin:0 0 20px;color:#59636e;font-size:14px;line-height:1.6;">Hi ${name}, a successful sign-in to your NEXUS account was recorded. Details from the request are below.</p>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #d8dee4;border-radius:8px;border-collapse:separate;border-spacing:0;overflow:hidden;">${rows}</table>
+  <p style="margin:20px 0 0;color:#59636e;font-size:12px;line-height:1.6;">Location is estimated from network information and may be imprecise. The IP and browser details help you recognize the sign-in.</p>
+  <div style="margin-top:22px;padding:16px;border:1px solid #d8dee4;border-radius:8px;background:#f6f8fa;"><p style="margin:0 0 8px;font-size:13px;font-weight:600;color:#1f2328;">Wasn't you?</p><p style="margin:0 0 12px;color:#59636e;font-size:12px;line-height:1.5;">Reset your password and review your account activity.</p><a href="${resetUrl}" style="color:#0969da;font-size:13px;font-weight:600;">Secure your account</a></div></td></tr>
+  <tr><td style="padding:18px 28px;border-top:1px solid #d8dee4;color:#6e7781;font-size:11px;">NEXUS Account Security · Automated notification. Do not reply to this email.</td></tr>
+  </table></td></tr></table></body></html>`;
 }

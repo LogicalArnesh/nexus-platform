@@ -21,7 +21,8 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({
       ok: true,
-      message: "Account created. Check your email for the verification code.",
+      message: result.verificationEmailSent ? "Account created. A verification code was sent." : "Account created. Email delivery is unavailable; use Resend code below.",
+      verificationEmailSent: result.verificationEmailSent,
     });
   } catch (e) {
     console.error("[auth/register]", e);

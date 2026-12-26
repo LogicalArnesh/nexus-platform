@@ -67,7 +67,7 @@ export default function SignupPage() {
         setError(data.error || "Registration failed");
         return;
       }
-      router.push(`/auth/verify?email=${encodeURIComponent(email)}`);
+      router.push(`/auth/verify?email=${encodeURIComponent(email)}&delivery=${data.verificationEmailSent ? "1" : "0"}`);
     } catch {
       setError("Network error — try again");
     } finally {

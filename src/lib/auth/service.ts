@@ -59,7 +59,7 @@ export async function registerUser(input: {
   email: string;
   password: string;
   fullName: string;
-}): Promise<{ ok: true } | { ok: false; error: string }> {
+}): Promise<{ ok: true; verificationEmailSent: boolean } | { ok: false; error: string }> {
   await ensureSchema();
   const db = getDb();
   const email = input.email.trim().toLowerCase();
@@ -101,10 +101,36 @@ export async function registerUser(input: {
     text: `Your NEXUS verification code is ${code}. It expires in 10 minutes.`,
   });
 
-  if (!mail.ok && mail.provider !== "console") {
-    console.error("[register] email failed", mail.error);
-  }
+  if (!mail.ok) console.error("[register] verification email was not delivered:", mail.error || mail.provider);
+  return { ok: true, verificationEmailSent: mail.ok };
+}
 
+export async function requestEmailVerification(email: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  await ensureSchema();
+  const db = getDb();
+  const normalized = email.trim().toLowerCase();
+  const rows = await db.execute({
+    sql: "SELECT full_name FROM users WHERE email = ? AND email_verified = 0 LIMIT 1",
+    args: [normalized],
+  });
+  if (rows.rows.length === 0) return { ok: true };
+
+  const fullName = rows.rows[0].full_name ? String(rows.rows[0].full_name) : undefined;
+  const code = generateOtpCode();
+  const otpId = generateId("otp");
+  const expires = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+  await db.execute({
+    sql: `INSERT INTO otps (id, email, code_hash, purpose, expires_at)
+          VALUES (?, ?, ?, 'verify_email', ?)`,
+    args: [otpId, normalized, hashToken(code), expires],
+  });
+  const mail = await sendEmail({
+    to: normalized,
+    subject: "Your NEXUS email verification code",
+    html: otpEmailHtml({ code, fullName, purpose: "verify your email address" }),
+    text: `Your NEXUS verification code is ${code}. It expires in 10 minutes.`,
+  });
+  if (!mail.ok) return { ok: false, error: mail.error || "The verification email could not be delivered." };
   return { ok: true };
 }
 
@@ -257,16 +283,16 @@ export async function requestPasswordReset(
     args: [id, userId, hashToken(raw), expires],
   });
 
-  const base = process.env.NEXT_PUBLIC_APP_URL || "https://nexusai.vercel.app";
-  const resetUrl = `${base}/auth/reset-password?token=${encodeURIComponent(raw)}`;
-
-  await sendEmail({
+  const productionHost = process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.NEXT_PUBLIC_APP_URL || "nexusai-three-mauve.vercel.app";
+  const base = productionHost.startsWith("http") ? productionHost : `https://${productionHost}`;
+  const resetUrl = `${base.replace(/\\/+$/, "")}/auth/reset-password?token=${encodeURIComponent(raw)}`;
+  const delivery = await sendEmail({
     to: normalized,
     subject: "Reset your NEXUS password",
     html: passwordResetEmailHtml({ fullName, resetUrl }),
     text: `Reset your password: ${resetUrl}`,
   });
-
+  if (!delivery.ok) throw new Error(delivery.error || "Password reset email could not be delivered.");
   return { ok: true };
 }
 

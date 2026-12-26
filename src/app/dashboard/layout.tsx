@@ -1,7 +1,15 @@
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { getUserFromSessionToken } from "@/lib/auth/service";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
 
-export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
+  const cookieStore = await cookies();
+  const token = cookieStore.get("nexus_session")?.value;
+  const user = await getUserFromSessionToken(token);
+  if (!user) redirect("/auth/login");
+
   return (
     <div className="flex min-h-screen bg-[#06100f]">
       <Sidebar />

@@ -55,7 +55,7 @@ export default function LoginPage() {
           <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required
             className="mb-2 w-full rounded-xl border border-nexus-border bg-nexus-bg px-3 py-2.5 text-sm text-white outline-none focus:border-violet-500" />
           <div className="mb-6 text-right">
-            <Link href="/auth/forgot-password" className="text-xs text-violet-400 hover:text-violet-300">Forgot password?</Link>
+            <Link href="/auth/forgot" className="text-xs text-violet-400 hover:text-violet-300">Forgot password?</Link>
           </div>
           <Button type="submit" className="w-full" disabled={loading}>{loading ? "Signing in…" : "Sign in"}</Button>
         </form>
