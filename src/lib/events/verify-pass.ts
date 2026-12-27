@@ -20,8 +20,8 @@ export async function verifyPassToken(
   scannedBy?: string,
   expectedEventId?: string
 ) {
-  const token = readLivePassQr(qrPayload);
-  if (!token) {
+  const liveQr = readLivePassQr(qrPayload);
+  if (!liveQr) {
     return {
       ok: false as const,
       result: "rejected",
@@ -29,6 +29,10 @@ export async function verifyPassToken(
     };
   }
 
+  if (action !== "check" && liveQr.action !== action) {
+    return { ok: false as const, result: "rejected", reason: `This live QR is valid for ${liveQr.action === "entry" ? "check-in" : "check-out"} only. Ask the attendee to refresh their pass before the next gate action.` };
+  }
+  const token = liveQr.token;
   const db = await ready();
   const r = await db.execute({
     sql: `SELECT p.*, a.full_name, a.email, e.name as event_name, e.id as event_id, e.venue
@@ -124,10 +128,15 @@ export async function verifyPassToken(
       console.error("[attendance email]", error);
     }
   }
-  await db.execute({
-    sql: "UPDATE attendance_logs SET note = ? WHERE id = ?",
-    args: [email ? (emailSent ? "attendee_email_sent" : "attendee_email_failed") : "attendee_email_unavailable", logId],
-  });
+  try {
+    await db.execute({
+      sql: "UPDATE attendance_logs SET note = ? WHERE id = ?",
+      args: [email ? (emailSent ? "attendee_email_sent" : "attendee_email_failed") : "attendee_email_unavailable", logId],
+    });
+  } catch (error) {
+    // The attendance transition has already committed; a note-write failure must not undo the accepted scan.
+    console.error("[attendance email audit]", error);
+  }
 
   return {
     ok: true as const,

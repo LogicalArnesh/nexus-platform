@@ -14,9 +14,10 @@ export async function GET(req: NextRequest) {
     const pass = await getPassByToken(parsed.data);
     if (!pass) return NextResponse.json({ error: "Pass not found." }, { status: 404 });
     if (String(pass.status) === "revoked") return NextResponse.json({ error: "This pass has been revoked." }, { status: 410 });
-    if (String(pass.status) === "used") return NextResponse.json({ error: "This pass has already been used." }, { status: 410 });
+    if (String(pass.status) === "used" || pass.exit_at) return NextResponse.json({ error: "This pass has already been used." }, { status: 410 });
+    const action = pass.entry_at ? "exit" : "entry";
     return NextResponse.json(
-      { payload: createLivePassQr(parsed.data), refreshAfterMs: 20000 },
+      { payload: createLivePassQr(parsed.data, action), action, refreshAfterMs: 20000 },
       { headers: { "Cache-Control": "private, no-store, max-age=0", "X-Content-Type-Options": "nosniff" } }
     );
   } catch (error) {

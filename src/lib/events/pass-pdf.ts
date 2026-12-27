@@ -8,11 +8,11 @@ export type PassPdfInput = {
   paymentAmount?: string; paymentReference?: string; paymentUtr?: string;
 };
 function clean(value?: string | null, fallback = "Not provided") {
-  return (value || fallback).replace(/\\s+/g, " ").normalize("NFKD").replace(/[^\\x20-\\x7E]/g, "?").trim().slice(0, 100);
+  return (value || fallback).replace(/\s+/g, " ").normalize("NFKD").replace(/[^\x20-\x7E]/g, "?").trim.slice(0, 100);
 }
 function baseUrl() {
   const host = process.env.NEXT_PUBLIC_APP_URL || process.env.VERCEL_PROJECT_PRODUCTION_URL || "https://nexusai-three-mauve.vercel.app";
-  return (host.startsWith("http") ? host : `https://${host}`).replace(/\\/+$/, "");
+  return (host.startsWith("http") ? host : `https://${host}`).replace(/\/+$/, "");
 }
 function dateLabel(value?: string) {
   if (!value) return "To be announced";

@@ -989,7 +989,9 @@ export async function sendEventAnnouncement(input: {
     return { ok: false as const, error: "An event-wide message was sent recently. Please wait five minutes before sending another announcement." };
   }
 
-  const subject = `${input.subject.trim()} · ${event.name}`;
+  const safeSubject = input.subject.replace(/[\\r\\n]+/g, " ").trim().slice(0, 160);
+  const safeEventName = event.name.replace(/[\\r\\n]+/g, " ").trim().slice(0, 160);
+  const subject = `${safeSubject} · ${safeEventName}`;
   let sent = 0;
   let failed = 0;
   // Send individually so attendee email addresses are never exposed to other recipients.
@@ -1025,4 +1027,26 @@ export async function sendEventAnnouncement(input: {
     args: [recipients.length, sent, failed, failed === 0 ? "sent" : sent === 0 ? "failed" : "partial", announcementId],
   });
   return { ok: true as const, attempted: recipients.length, sent, failed, announcementId };
+}
+
+export async function getAttendanceSummary(eventId: string) {
+  const db = await ready();
+  const [logs, inside] = await Promise.all([
+    db.execute({
+      sql: `SELECT
+              SUM(CASE WHEN action = 'entry' THEN 1 ELSE 0 END) AS check_ins,
+              SUM(CASE WHEN action = 'exit' THEN 1 ELSE 0 END) AS check_outs
+            FROM attendance_logs WHERE event_id = ?`,
+      args: [eventId],
+    }),
+    db.execute({
+      sql: "SELECT COUNT(*) AS total FROM passes WHERE event_id = ? AND status = 'active' AND entry_at IS NOT NULL AND exit_at IS NULL",
+      args: [eventId],
+    }),
+  ]);
+  return {
+    inside: Number(inside.rows[0]?.total || 0),
+    checkIns: Number(logs.rows[0]?.check_ins || 0),
+    checkOuts: Number(logs.rows[0]?.check_outs || 0),
+  };
 }

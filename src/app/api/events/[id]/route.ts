@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { getEvent, updateEventStatus, countAttendees, countPasses, listAttendees, listEventAttendanceLogs } from "@/lib/events/service";
+import { getEvent, updateEventStatus, countAttendees, countPasses, listAttendees, listEventAttendanceLogs, getAttendanceSummary } from "@/lib/events/service";
 import { getUserFromSessionToken } from "@/lib/auth/service";
 import { isPlatformAdmin } from "@/lib/auth/roles";
 
@@ -14,14 +14,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const { id } = await params;
     const event = await getEvent(id);
     if (!event) return NextResponse.json({ error: "Event not found" }, { status: 404 });
-    const [attendees, attendeeCount, passes, attendanceLogs] = await Promise.all([
-      listAttendees(id), countAttendees(id), countPasses(id), listEventAttendanceLogs(id),
+    const [attendees, attendeeCount, passes, attendanceLogs, attendanceSummary] = await Promise.all([
+      listAttendees(id), countAttendees(id), countPasses(id), listEventAttendanceLogs(id), getAttendanceSummary(id),
     ]);
-    const inside = attendees.filter((a) => Boolean(a.entry_at) && !a.exit_at).length;
-    const checkIns = attendanceLogs.filter((log) => String(log.action) === "entry").length;
-    const checkOuts = attendanceLogs.filter((log) => String(log.action) === "exit").length;
     return NextResponse.json(
-      { event, attendees, attendanceLogs, stats: { attendees: attendeeCount, passes, inside, checkIns, checkOuts } },
+      { event, attendees, attendanceLogs, stats: { attendees: attendeeCount, passes, ...attendanceSummary } },
       { headers: { "Cache-Control": "no-store, private" } }
     );
   } catch (error) {
