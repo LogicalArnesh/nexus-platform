@@ -26,6 +26,18 @@ function id(p = "evt") {
 
 let eventSchemaPromise: Promise<void> | null = null;
 
+async function addColumnIfMissing(db: ReturnType<typeof getDb>, table: string, column: string, sql: string) {
+  const current = await db.execute(`PRAGMA table_info(${table})`);
+  if (current.rows.some((row) => String(row.name) === column)) return;
+  try {
+    await db.execute(sql);
+  } catch (error) {
+    // Multiple serverless instances may race the same additive migration.
+    const refreshed = await db.execute(`PRAGMA table_info(${table})`);
+    if (!refreshed.rows.some((row) => String(row.name) === column)) throw error;
+  }
+}
+
 async function ensureEventColumns() {
   const db = getDb();
   const result = await db.execute("PRAGMA table_info(events)");
@@ -55,7 +67,7 @@ async function ensureEventColumns() {
   ];
   for (const [column, sql] of additions) {
     if (!existing.has(column)) {
-      await db.execute(sql);
+      await addColumnIfMissing(db, "events", column, sql);
       existing.add(column);
     }
   }
@@ -78,7 +90,7 @@ async function ensureAttendeeColumns() {
   ];
   for (const [column, sql] of additions) {
     if (!existing.has(column)) {
-      await db.execute(sql);
+      await addColumnIfMissing(db, "attendees", column, sql);
       existing.add(column);
     }
   }
@@ -129,9 +141,9 @@ async function ensurePaymentSchema() {
   )`);
   const info = await db.execute("PRAGMA table_info(event_payments)");
   const columns = new Set(info.rows.map((row) => String(row.name)));
-  if (!columns.has("pass_token_enc")) await db.execute("ALTER TABLE event_payments ADD COLUMN pass_token_enc TEXT");
-  if (!columns.has("pass_email_sent")) await db.execute("ALTER TABLE event_payments ADD COLUMN pass_email_sent INTEGER NOT NULL DEFAULT 0");
-  if (!columns.has("payment_email_sent")) await db.execute("ALTER TABLE event_payments ADD COLUMN payment_email_sent INTEGER NOT NULL DEFAULT 0");
+  if (!columns.has("pass_token_enc")) await addColumnIfMissing(db, "event_payments", "pass_token_enc", "ALTER TABLE event_payments ADD COLUMN pass_token_enc TEXT");
+  if (!columns.has("pass_email_sent")) await addColumnIfMissing(db, "event_payments", "pass_email_sent", "ALTER TABLE event_payments ADD COLUMN pass_email_sent INTEGER NOT NULL DEFAULT 0");
+  if (!columns.has("payment_email_sent")) await addColumnIfMissing(db, "event_payments", "payment_email_sent", "ALTER TABLE event_payments ADD COLUMN payment_email_sent INTEGER NOT NULL DEFAULT 0");
   await db.execute("CREATE INDEX IF NOT EXISTS idx_event_payments_event ON event_payments(event_id, status)");
   await db.execute("CREATE INDEX IF NOT EXISTS idx_event_payments_attendee ON event_payments(attendee_id)");
 }
