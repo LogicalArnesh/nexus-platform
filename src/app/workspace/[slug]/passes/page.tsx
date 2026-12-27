@@ -79,6 +79,7 @@ export default function PassesPage() {
   const active = passes.filter((pass) => pass.status === "active").length;
   const inside = passes.filter((pass) => !!pass.entry_at && !pass.exit_at).length;
   const revoked = passes.filter((pass) => pass.status === "revoked").length;
+  const used = passes.filter((pass) => pass.status === "used").length;
 
   return (
     <div className="space-y-6 animate-enter">
@@ -96,12 +97,13 @@ export default function PassesPage() {
         </button>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         {[
           { label: "Issued passes", value: passes.length, icon: Ticket },
           { label: "Active", value: active, icon: CheckCircle2 },
           { label: "Currently checked in", value: inside, icon: Users },
           { label: "Revoked", value: revoked, icon: ShieldCheck },
+          { label: "Used / checked out", value: used, icon: CheckCircle2 },
         ].map((item) => (
           <div key={item.label} className="rounded-2xl border border-nexus-border bg-nexus-card/60 p-4">
             <div className="flex items-center justify-between text-nexus-muted">

@@ -19,7 +19,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const { id } = await params;
     const event = await getEvent(id);
     if (!event) return NextResponse.json({ error: "Event not found." }, { status: 404 });
-    const [attendees, logs] = await Promise.all([listAttendees(id), listEventAttendanceLogs(id)]);
+    const [attendees, logs] = await Promise.all([listAttendees(id), listEventAttendanceLogs(id, 10000)]);
     const activity = new Map<string, { entryOperator?: string; exitOperator?: string }>();
     for (const log of logs) {
       const passId = String(log.pass_public_id || "");

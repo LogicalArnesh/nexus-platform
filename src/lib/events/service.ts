@@ -925,7 +925,7 @@ export async function issuePassesForEvent(eventId: string) {
 }
 
 
-export async function listEventAttendanceLogs(eventId: string) {
+export async function listEventAttendanceLogs(eventId: string, limit = 300) {
   const db = await ready();
   const result = await db.execute({
     sql: `SELECT l.id, l.action, l.created_at, l.scanned_by, l.note,
@@ -938,8 +938,8 @@ export async function listEventAttendanceLogs(eventId: string) {
           LEFT JOIN users u ON u.id = l.scanned_by
           WHERE l.event_id = ?
           ORDER BY l.created_at DESC
-          LIMIT 300`,
-    args: [eventId],
+          LIMIT ?`,
+    args: [eventId, Math.min(Math.max(Math.trunc(limit) || 300, 1), 10000)],
   });
   return result.rows;
 }
