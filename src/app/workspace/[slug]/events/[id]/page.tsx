@@ -97,7 +97,7 @@ export default function EventManagePage() {
           {e.status === "published"
             ? <Button onClick={() => changeStatus("draft")} disabled={busy} variant="outline" size="sm"><PauseCircle className="h-4 w-4" /> Pause registration</Button>
             : <Button onClick={() => changeStatus("published")} disabled={busy || Boolean(e.is_paid && (!e.payment_vpa || Number(e.price_cents || 0) < 1))} size="sm">Publish</Button>}
-          <Button onClick={issuePasses} disabled={busy} variant="outline" size="sm">Issue / email passes</Button>
+          {!e.is_paid ? <Button onClick={issuePasses} disabled={busy} variant="outline" size="sm">Issue / email passes</Button> : null}
           <Link href={`/workspace/${slug}/passes`}><Button variant="outline" size="sm"><ClipboardList className="h-4 w-4" /> Pass inventory</Button></Link>
           <Link href={`/e/${id}`}><Button variant="outline" size="sm"><Globe className="h-4 w-4" /> Public</Button></Link>
           <Link href={`/scan/${id}`}><Button variant="outline" size="sm"><ScanLine className="h-4 w-4" /> Scanner</Button></Link>

@@ -838,6 +838,9 @@ export async function issuePassesForEvent(eventId: string) {
   const attendees = await listAttendees(eventId);
   const event = await getEvent(eventId);
   if (!event) return { ok: false as const, error: "Event not found" };
+  // Paid passes are created only by the payment-verification transaction.
+  // Never let the legacy bulk-issue action grant entry to unpaid attendees.
+  if (event.is_paid) return { ok: true as const, created: 0 };
   let created = 0;
   const base = appBaseUrl();
   for (const att of attendees) {
