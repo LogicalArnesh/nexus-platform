@@ -411,9 +411,10 @@ export async function issuePassesForEvent(eventId: string) {
     });
     if (existing.rows.length > 0) continue;
     const passToken = token();
+    const publicId = pubId();
     await db.execute({
       sql: `INSERT INTO passes (id, event_id, attendee_id, public_id, token_hash, category, status) VALUES (?, ?, ?, ?, ?, ?, 'active')`,
-      args: [id("pass"), eventId, att.id, pubId(), hash(passToken), att.category || "General"],
+      args: [id("pass"), eventId, att.id, publicId, hash(passToken), att.category || "General"],
     });
     created++;
     if (att.email) {
@@ -427,16 +428,10 @@ export async function issuePassesForEvent(eventId: string) {
             verifyUrl: `${base}/v/${passToken}`,
           }),
           attachments: [{
-            filename: `NEXUS-PASS-${String((await db.execute({
-              sql: "SELECT public_id FROM passes WHERE attendee_id = ?",
-              args: [att.id],
-            })).rows[0]?.public_id || "EVENT")}.pdf`,
+            filename: `NEXUS-PASS-${publicId}.pdf`,
             content: Buffer.from(await (await import("./pass-pdf")).generatePassPdf({
               token: passToken,
-              publicId: String((await db.execute({
-                sql: "SELECT public_id FROM passes WHERE attendee_id = ?",
-                args: [att.id],
-              })).rows[0]?.public_id || ""),
+              publicId: publicId,
               attendeeName: att.full_name,
               attendeeEmail: att.email,
               attendeePhone: att.phone || undefined,
