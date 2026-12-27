@@ -162,11 +162,15 @@ export function registrationConfirmationHtml(opts: {
   eventDate?: string;
   venue?: string;
 }) {
+  const attendeeName = escapeEmailHtml(opts.attendeeName);
+  const eventName = escapeEmailHtml(opts.eventName);
+  const eventDate = opts.eventDate ? escapeEmailHtml(opts.eventDate) : "";
+  const venue = opts.venue ? escapeEmailHtml(opts.venue) : "";
   return `<!DOCTYPE html><html><body style="margin:0;background:#070B14;font-family:system-ui,sans-serif;color:#E2E8F0;padding:28px;">
   <div style="max-width:480px;margin:0 auto;background:#0F1629;border-radius:14px;border:1px solid #1E2A45;padding:24px 28px;">
   <div style="text-align:center;font-weight:700;letter-spacing:0.14em;margin-bottom:12px;font-size:13px;">NEXUS</div>
   <h1 style="margin:0 0 10px;font-size:17px;color:#F8FAFC;">Registration confirmed</h1>
-  <p style="margin:0;font-size:13px;color:#94A3B8;">Hi ${opts.attendeeName}, confirmed for <strong style="color:#F1F5F9;">${opts.eventName}</strong>${opts.eventDate ? ` \u00b7 ${opts.eventDate}` : ""}${opts.venue ? ` \u00b7 ${opts.venue}` : ""}.</p>
+  <p style="margin:0;font-size:13px;color:#94A3B8;">Hi ${attendeeName}, confirmed for <strong style="color:#F1F5F9;">${eventName}</strong>${eventDate ? ` · ${eventDate}` : ""}${venue ? ` · ${venue}` : ""}.</p>
   </div></body></html>`;
 }
 
@@ -176,16 +180,19 @@ export function passDeliveryHtml(opts: {
   verifyUrl: string;
   orgName?: string;
 }) {
+  const attendeeName = escapeEmailHtml(opts.attendeeName);
+  const eventName = escapeEmailHtml(opts.eventName);
+  const orgName = escapeEmailHtml(opts.orgName || "NEXUS");
+  const verifyUrl = escapeEmailHtml(opts.verifyUrl);
   return `<!DOCTYPE html><html><body style="margin:0;background:#070B14;font-family:system-ui,sans-serif;color:#E2E8F0;padding:28px;">
   <div style="max-width:480px;margin:0 auto;background:#0F1629;border-radius:14px;border:1px solid #1E2A45;padding:24px 28px;">
   <div style="text-align:center;font-weight:700;letter-spacing:0.14em;margin-bottom:12px;font-size:13px;">NEXUS</div>
-  <p style="margin:0 0 4px;font-size:11px;color:#8B5CF6;font-weight:600;">${opts.orgName || "NEXUS"}</p>
+  <p style="margin:0 0 4px;font-size:11px;color:#8B5CF6;font-weight:600;">${orgName}</p>
   <h1 style="margin:0 0 10px;font-size:17px;color:#F8FAFC;">Your pass is ready</h1>
-  <p style="margin:0 0 16px;font-size:13px;color:#94A3B8;">Hi ${opts.attendeeName} \u2014 pass for <strong style="color:#F1F5F9;">${opts.eventName}</strong>.</p>
-  <p style="text-align:center;margin:0;"><a href="${opts.verifyUrl}" style="display:inline-block;background:linear-gradient(90deg,#8B5CF6,#6366F1);color:#fff;text-decoration:none;padding:11px 20px;border-radius:9px;font-weight:600;font-size:12px;">View pass</a></p>
+  <p style="margin:0 0 16px;font-size:13px;color:#94A3B8;">Hi ${attendeeName} — pass for <strong style="color:#F1F5F9;">${eventName}</strong>.</p>
+  <p style="text-align:center;margin:0;"><a href="${verifyUrl}" style="display:inline-block;background:linear-gradient(90deg,#8B5CF6,#6366F1);color:#fff;text-decoration:none;padding:11px 20px;border-radius:9px;font-weight:600;font-size:12px;">View pass</a></p>
   </div></body></html>`;
 }
-
 function escapeEmailHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => {
     const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
