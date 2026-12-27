@@ -426,6 +426,31 @@ export async function issuePassesForEvent(eventId: string) {
             eventName: event.name,
             verifyUrl: `${base}/v/${passToken}`,
           }),
+          attachments: [{
+            filename: `NEXUS-PASS-${String((await db.execute({
+              sql: "SELECT public_id FROM passes WHERE attendee_id = ?",
+              args: [att.id],
+            })).rows[0]?.public_id || "EVENT")}.pdf`,
+            content: Buffer.from(await (await import("./pass-pdf")).generatePassPdf({
+              token: passToken,
+              publicId: String((await db.execute({
+                sql: "SELECT public_id FROM passes WHERE attendee_id = ?",
+                args: [att.id],
+              })).rows[0]?.public_id || ""),
+              attendeeName: att.full_name,
+              attendeeEmail: att.email,
+              attendeePhone: att.phone || undefined,
+              organization: att.organization || undefined,
+              designation: att.designation || undefined,
+              city: att.city || undefined,
+              eventName: event.name,
+              venue: event.venue || undefined,
+              startsAt: event.starts_at || undefined,
+              endsAt: event.ends_at || undefined,
+              category: att.category || "General",
+            })),
+            contentType: "application/pdf",
+          }],
         });
       } catch {
         /* continue */
