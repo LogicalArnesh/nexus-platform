@@ -16,6 +16,7 @@ export default function NewEventPage() {
     description: "",
     venue: "",
     startsAt: "",
+    endsAt: "",
     capacity: "400",
     status: "published" as "draft" | "published",
     mode: "offline" as "offline" | "online" | "hybrid",
@@ -38,9 +39,10 @@ export default function NewEventPage() {
           name: form.name,
           description: form.description || undefined,
           venue: form.venue || undefined,
-          startsAt: form.startsAt || undefined,
+          startsAt: form.startsAt ? new Date(form.startsAt).toISOString() : undefined,
+          endsAt: form.endsAt ? new Date(form.endsAt).toISOString() : undefined,
           capacity: Number(form.capacity) || 0,
-          status: form.status,
+          status: form.isPaid ? "draft" : form.status,
           mode: form.mode,
           meetingUrl: form.meetingUrl || undefined,
           coverUrl: form.coverUrl || undefined,
@@ -143,7 +145,7 @@ export default function NewEventPage() {
             />
           </div>
         )}
-        <div className="grid sm:grid-cols-2 gap-4">
+        <div className="grid sm:grid-cols-3 gap-4">
           <div>
             <label className="block text-xs text-nexus-muted mb-1.5">Starts</label>
             <input
@@ -154,7 +156,17 @@ export default function NewEventPage() {
             />
           </div>
           <div>
-            <label className="block text-xs text-nexus-muted mb-1.5">Capacity</label>
+            <label className="block text-xs text-nexus-muted mb-1.5">Ends</label>
+            <input
+              type="datetime-local"
+              min={form.startsAt || undefined}
+              value={form.endsAt}
+              onChange={(e) => setForm({ ...form, endsAt: e.target.value })}
+              className="w-full rounded-xl border border-nexus-border bg-nexus-bg px-4 py-2.5 text-sm outline-none focus:border-violet-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-nexus-muted mb-1.5">Capacity (0 = unlimited)</label>
             <input
               type="number"
               min={0}
@@ -168,11 +180,11 @@ export default function NewEventPage() {
           <div className="flex items-center justify-between">
             <div>
               <p className="text-sm font-medium">Ticket pricing</p>
-              <p className="text-[11px] text-nexus-muted">Free registration or paid (payment gateway can be wired later).</p>
+              <p className="text-[11px] text-nexus-muted">Paid checkout is not connected yet. Paid events are saved as drafts until payments are configured.</p>
             </div>
             <button
               type="button"
-              onClick={() => setForm({ ...form, isPaid: !form.isPaid })}
+              onClick={() => setForm({ ...form, isPaid: !form.isPaid, status: !form.isPaid ? "draft" : form.status })}
               className={`text-xs px-3 py-1.5 rounded-lg border ${
                 form.isPaid
                   ? "border-amber-500/40 text-amber-200 bg-amber-500/10"
@@ -214,13 +226,15 @@ export default function NewEventPage() {
         <div>
           <label className="block text-xs text-nexus-muted mb-1.5">Visibility</label>
           <select
-            value={form.status}
+            value={form.isPaid ? "draft" : form.status}
+            disabled={form.isPaid}
             onChange={(e) => setForm({ ...form, status: e.target.value as "draft" | "published" })}
-            className="w-full rounded-xl border border-nexus-border bg-nexus-bg px-4 py-2.5 text-sm outline-none focus:border-violet-500"
+            className="w-full rounded-xl border border-nexus-border bg-nexus-bg px-4 py-2.5 text-sm outline-none focus:border-violet-500 disabled:opacity-60"
           >
             <option value="published">Published — open public registration</option>
             <option value="draft">Draft</option>
           </select>
+          {form.isPaid && <p className="text-xs text-amber-300 mt-2">Connect a payment provider before opening paid registration. This event will remain a draft.</p>}
         </div>
         {error && <p className="text-sm text-red-400 bg-red-500/10 rounded-lg px-3 py-2">{error}</p>}
         <Button type="submit" disabled={loading} className="w-full">

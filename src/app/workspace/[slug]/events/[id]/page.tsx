@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { ArrowLeft, Loader2, Users, Ticket, Globe, ScanLine } from "lucide-react";
+import { ArrowLeft, Loader2, Users, Ticket, Globe, ScanLine, PauseCircle, ClipboardList } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 export default function EventManagePage() {
@@ -25,11 +25,22 @@ export default function EventManagePage() {
   }
   useEffect(() => { load(); }, [id]);
 
-  async function publish() {
+  async function changeStatus(status: "published" | "draft") {
     setBusy(true); setMsg(null);
     try {
-      const res = await fetch(`/api/events/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: "published" }) });
-      if (res.ok) { setMsg("Event published — guests can register"); load(); }
+      const res = await fetch(`/api/events/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Could not update event status.");
+      setMsg(status === "published"
+        ? "Event published. Public registration is open."
+        : "Registration paused. Previously issued passes remain valid.");
+      await load();
+    } catch (error) {
+      setMsg(error instanceof Error ? error.message : "Could not update event status.");
     } finally { setBusy(false); }
   }
 
@@ -53,11 +64,19 @@ export default function EventManagePage() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold">{String(e.name)}</h1>
-          <p className="text-sm text-slate-400 mt-1">{String(e.venue || "—")} · {String(e.starts_at || "Date TBD")} · <span className="text-violet-400">{String(e.status)}</span></p>
+          <p className="text-sm text-slate-400 mt-1">
+            {String(e.venue || "Venue not set")} · {e.starts_at ? new Date(String(e.starts_at)).toLocaleString() : "Date TBD"}
+            {e.ends_at ? ` · Ends ${new Date(String(e.ends_at)).toLocaleString()}` : ""}
+            · <span className="capitalize text-violet-400">{String(e.status)}</span>
+          </p>
+          {e.description ? <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">{String(e.description)}</p> : null}
         </div>
         <div className="flex flex-wrap gap-2">
-          {e.status !== "published" && <Button onClick={publish} disabled={busy} size="sm">Publish</Button>}
+          {e.status === "published"
+            ? <Button onClick={() => changeStatus("draft")} disabled={busy} variant="outline" size="sm"><PauseCircle className="h-4 w-4" /> Pause registration</Button>
+            : <Button onClick={() => changeStatus("published")} disabled={busy || Boolean(e.is_paid)} size="sm">Publish</Button>}
           <Button onClick={issuePasses} disabled={busy} variant="outline" size="sm">Issue / email passes</Button>
+          <Link href={`/workspace/${slug}/passes`}><Button variant="outline" size="sm"><ClipboardList className="h-4 w-4" /> Pass inventory</Button></Link>
           <Link href={`/e/${id}`}><Button variant="outline" size="sm"><Globe className="h-4 w-4" /> Public</Button></Link>
           <Link href={`/scan/${id}`}><Button variant="outline" size="sm"><ScanLine className="h-4 w-4" /> Scanner</Button></Link>
         </div>
@@ -74,9 +93,19 @@ export default function EventManagePage() {
         ) : (
           <ul className="divide-y divide-slate-800">
             {data.attendees.map((a) => (
-              <li key={String(a.id)} className="py-3 flex justify-between text-sm gap-2">
-                <span className="font-medium">{String(a.full_name)}</span>
-                <span className="text-slate-400">{String(a.email)}</span>
+              <li key={String(a.id)} className="py-4 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-start">
+                <div className="min-w-0">
+                  <p className="font-semibold">{String(a.full_name)}</p>
+                  <p className="mt-1 break-all text-xs text-slate-400">{String(a.email || "No email")}{a.phone ? ` · ${String(a.phone)}` : ""}</p>
+                  <p className="mt-1 text-xs text-slate-400">{[a.designation, a.organization, a.city, a.category].filter(Boolean).map(String).join(" · ") || "No additional registration details"}</p>
+                  {Boolean(a.notes) ? <p className="mt-1 text-xs text-slate-500">Note: {String(a.notes)}</p> : null}
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-black/10 px-3 py-2 sm:min-w-44">
+                  <p className="text-[10px] uppercase tracking-wider text-slate-500">Pass</p>
+                  <p className="mt-1 font-mono text-xs text-cyan-300">{String(a.pass_public_id || "Pending issue")}</p>
+                  <p className="mt-1 text-[11px] capitalize text-slate-400">{String(a.pass_status || "not issued")}</p>
+                  <p className="mt-1 text-[10px] text-slate-500">Registered {String(a.created_at || "")}</p>
+                </div>
               </li>
             ))}
           </ul>

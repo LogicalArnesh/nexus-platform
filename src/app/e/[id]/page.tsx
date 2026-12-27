@@ -12,6 +12,12 @@ type Ev = {
   description?: string | null;
   venue?: string | null;
   starts_at?: string | null;
+  ends_at?: string | null;
+  meeting_url?: string | null;
+  mode?: string | null;
+  is_paid?: number;
+  price_cents?: number;
+  currency?: string;
   capacity?: number;
   status: string;
 };
@@ -22,9 +28,23 @@ export default function PublicEventPage() {
   const [stats, setStats] = useState({ attendees: 0 });
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [done, setDone] = useState<{ passUrl?: string; message?: string } | null>(null);
+  const [done, setDone] = useState<{
+    passUrl?: string;
+    passDownloadUrl?: string;
+    publicId?: string;
+    attendee?: { fullName?: string; email?: string; phone?: string | null; organization?: string | null; designation?: string | null; city?: string | null };
+    message?: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [form, setForm] = useState({ fullName: "", email: "", phone: "" });
+  const [form, setForm] = useState({
+    fullName: "",
+    email: "",
+    phone: "",
+    organization: "",
+    designation: "",
+    city: "",
+    notes: "",
+  });
 
   useEffect(() => {
     fetch(`/api/public/events/${id}`)
@@ -50,7 +70,13 @@ export default function PublicEventPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Registration failed");
-      setDone({ passUrl: data.passUrl, message: data.message });
+      setDone({
+        passUrl: data.passUrl,
+        passDownloadUrl: data.passDownloadUrl,
+        publicId: data.publicId,
+        attendee: data.attendee,
+        message: data.message,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed");
     } finally {
@@ -101,9 +127,12 @@ export default function PublicEventPage() {
             ) : null}
             {event.starts_at ? (
               <span className="flex items-center gap-1.5">
-                <Calendar className="h-4 w-4 text-violet-400" />{event.starts_at}
+                <Calendar className="h-4 w-4 text-violet-400" />{new Date(event.starts_at).toLocaleString()}
               </span>
             ) : null}
+            {event.ends_at ? <span className="text-xs text-slate-500">Ends {new Date(event.ends_at).toLocaleString()}</span> : null}
+            {event.mode && <span className="text-xs capitalize text-slate-500">{event.mode} event</span>}
+            {event.is_paid ? <span className="text-xs text-amber-300">{event.currency || "INR"} {((event.price_cents || 0) / 100).toFixed(2)}</span> : null}
             <span className="flex items-center gap-1.5">
               <Users className="h-4 w-4 text-violet-400" />
               {stats.attendees}{event.capacity ? ` / ${event.capacity}` : ""} registered
@@ -112,11 +141,31 @@ export default function PublicEventPage() {
         </motion.div>
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }} className="mt-10 rounded-2xl border border-slate-800 bg-slate-900/50 p-6">
           {done ? (
-            <div className="text-center space-y-4 py-4">
-              <CheckCircle2 className="h-12 w-12 text-emerald-400 mx-auto" />
-              <h2 className="text-xl font-semibold">You&apos;re registered</h2>
-              <p className="text-sm text-slate-400">{done.message}</p>
-              {done.passUrl ? <a href={done.passUrl}><Button>Open your digital pass</Button></a> : null}
+            <div className="space-y-5 py-2">
+              <div className="text-center">
+                <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-400" />
+                <h2 className="mt-3 text-xl font-semibold">Registration confirmed</h2>
+                <p className="mt-1 text-sm text-slate-400">{done.message}</p>
+                {done.publicId && <p className="mt-2 font-mono text-xs text-cyan-300">Pass reference · {done.publicId}</p>}
+              </div>
+              {done.attendee && (
+                <div className="rounded-xl border border-slate-700 bg-black/20 p-4 text-left">
+                  <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">Registration details</p>
+                  <div className="grid gap-2 text-sm sm:grid-cols-2">
+                    <div><span className="text-xs text-slate-500">Attendee</span><p>{done.attendee.fullName}</p></div>
+                    <div><span className="text-xs text-slate-500">Email</span><p className="break-all">{done.attendee.email}</p></div>
+                    {done.attendee.phone && <div><span className="text-xs text-slate-500">Phone</span><p>{done.attendee.phone}</p></div>}
+                    {done.attendee.organization && <div><span className="text-xs text-slate-500">Organization</span><p>{done.attendee.organization}</p></div>}
+                    {done.attendee.designation && <div><span className="text-xs text-slate-500">Role / designation</span><p>{done.attendee.designation}</p></div>}
+                    {done.attendee.city && <div><span className="text-xs text-slate-500">City</span><p>{done.attendee.city}</p></div>}
+                  </div>
+                </div>
+              )}
+              <div className="grid gap-2 sm:grid-cols-2">
+                {done.passUrl && <a href={done.passUrl} className="block"><Button className="w-full">View digital pass</Button></a>}
+                {done.passDownloadUrl && <a href={done.passDownloadUrl} className="block" download><Button variant="outline" className="w-full">Download PDF pass</Button></a>}
+              </div>
+              <p className="text-center text-xs text-slate-500">Save the PDF or keep the private pass link. A PDF copy is also sent to your email when email delivery is configured.</p>
             </div>
           ) : closed ? (
             <p className="text-center text-slate-400 py-6">Registration is not open.</p>
@@ -133,7 +182,25 @@ export default function PublicEventPage() {
               </div>
               <div>
                 <label className="block text-sm mb-1.5">Phone (optional)</label>
-                <input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="w-full rounded-xl border border-slate-700 bg-[#070b14] px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500" />
+                <input type="tel" autoComplete="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="w-full rounded-xl border border-slate-700 bg-[#070b14] px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500" />
+              </div>
+              <div>
+                <label className="block text-sm mb-1.5">Organization / institution (optional)</label>
+                <input value={form.organization} onChange={(e) => setForm({ ...form, organization: e.target.value })} placeholder="School, college or company" className="w-full rounded-xl border border-slate-700 bg-[#070b14] px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500" />
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-sm mb-1.5">Role / designation (optional)</label>
+                  <input value={form.designation} onChange={(e) => setForm({ ...form, designation: e.target.value })} placeholder="Student, guest, speaker…" className="w-full rounded-xl border border-slate-700 bg-[#070b14] px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500" />
+                </div>
+                <div>
+                  <label className="block text-sm mb-1.5">City (optional)</label>
+                  <input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} autoComplete="address-level2" className="w-full rounded-xl border border-slate-700 bg-[#070b14] px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500" />
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm mb-1.5">Additional details for the organizer (optional)</label>
+                <textarea rows={3} maxLength={500} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Accessibility request or other event-related note…" className="w-full resize-y rounded-xl border border-slate-700 bg-[#070b14] px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500" />
               </div>
               {error ? <p className="text-sm text-red-400 bg-red-500/10 rounded-lg px-3 py-2">{error}</p> : null}
               <Button type="submit" className="w-full" disabled={submitting}>
