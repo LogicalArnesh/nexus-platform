@@ -194,8 +194,8 @@ export async function createEvent(input: {
   await db.execute({
     sql: `INSERT INTO events
           (id, name, description, venue, starts_at, ends_at, capacity, is_paid, price_cents, currency,
-           status, created_by, mode, meeting_url, cover_url)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           status, created_by, mode, meeting_url, cover_url, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
     args: [
       eventId,
       input.name.trim(),
@@ -299,8 +299,8 @@ export async function registerForEvent(input: {
   await db.batch([
     {
       sql: `INSERT INTO attendees
-            (id, event_id, full_name, email, phone, organization, designation, city, notes, category, status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'registered')`,
+            (id, event_id, full_name, email, phone, organization, designation, city, notes, category, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'registered', datetime('now'))`,
       args: [
         attendeeId,
         input.eventId,
