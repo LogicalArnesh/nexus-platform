@@ -18,7 +18,7 @@ export type PassPdfInput = {
 };
 
 function clean(value?: string | null, fallback = "Not provided") {
-  return (value || fallback).replace(/\\s+/g, " ").normalize("NFKD").replace(/[^\\x20-\\x7E]/g, "?").trim().slice(0, 110);
+  return (value || fallback).replace(/\s+/g, " ").normalize("NFKD").replace(/[^\x20-\x7E]/g, "?").trim().slice(0, 110);
 }
 
 export async function generatePassPdf(input: PassPdfInput): Promise<Uint8Array> {
