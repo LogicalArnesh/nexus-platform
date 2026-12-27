@@ -36,6 +36,9 @@ async function ensureEventColumns() {
     ["starts_at", "ALTER TABLE events ADD COLUMN starts_at TEXT"],
     ["ends_at", "ALTER TABLE events ADD COLUMN ends_at TEXT"],
     ["capacity", "ALTER TABLE events ADD COLUMN capacity INTEGER DEFAULT 0"],
+    ["is_paid", "ALTER TABLE events ADD COLUMN is_paid INTEGER NOT NULL DEFAULT 0"],
+    ["price_cents", "ALTER TABLE events ADD COLUMN price_cents INTEGER NOT NULL DEFAULT 0"],
+    ["currency", "ALTER TABLE events ADD COLUMN currency TEXT NOT NULL DEFAULT 'INR'"],
     ["status", "ALTER TABLE events ADD COLUMN status TEXT NOT NULL DEFAULT 'draft'"],
     ["cover_url", "ALTER TABLE events ADD COLUMN cover_url TEXT"],
     ["created_by", "ALTER TABLE events ADD COLUMN created_by TEXT"],
@@ -101,6 +104,10 @@ export type EventRow = {
   capacity: number;
   status: string;
   created_at: string;
+  created_by?: string | null;
+  is_paid?: number;
+  price_cents?: number;
+  currency?: string;
   mode?: string;
   meeting_url?: string | null;
   cover_url?: string | null;
@@ -176,25 +183,26 @@ export async function createEvent(input: {
 }) {
   const db = await ready();
   const eventId = id("evt");
-  let description = input.description || "";
-  if (input.isPaid) {
-    const price = ((input.priceCents || 0) / 100).toFixed(2);
-    const cur = input.currency || "INR";
-    description = `${description}\n\n[pricing:paid:${cur}:${price}]`.trim();
-  } else {
-    description = `${description}\n\n[pricing:free]`.trim();
-  }
+  const description = input.description?.trim() || null;
+  const isPaid = input.isPaid ? 1 : 0;
+  const priceCents = input.isPaid ? Math.max(0, Math.round(input.priceCents || 0)) : 0;
+  const currency = (input.currency || "INR").toUpperCase();
   await db.execute({
-    sql: `INSERT INTO events (id, name, description, venue, starts_at, ends_at, capacity, status, created_by, mode, meeting_url, cover_url)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    sql: `INSERT INTO events
+          (id, name, description, venue, starts_at, ends_at, capacity, is_paid, price_cents, currency,
+           status, created_by, mode, meeting_url, cover_url)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       eventId,
       input.name.trim(),
-      description || null,
+      description,
       input.venue || null,
       input.startsAt || null,
       input.endsAt || null,
       input.capacity ?? 0,
+      isPaid,
+      priceCents,
+      currency,
       input.status || "draft",
       input.createdBy || null,
       input.mode || "offline",
