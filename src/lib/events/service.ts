@@ -85,7 +85,7 @@ function appBaseUrl() {
 async function ready() {
   await ensureSchema();
   if (!eventSchemaPromise) {
-    eventSchemaPromise = Promise.all([ensureEventColumns(), ensureAttendeeColumns()]).then(() => undefined).catch((error) => {
+    eventSchemaPromise = ensureEventColumns().then(() => ensureAttendeeColumns()).catch((error) => {
       eventSchemaPromise = null;
       throw error;
     });
@@ -133,7 +133,7 @@ export async function listEvents(status?: string, createdBy?: string) {
   const db = await ready();
   if (status && createdBy) {
     const r = await db.execute({
-      sql: "SELECT * FROM events WHERE status = ? AND created_by = ? ORDER BY created_at DESC",
+      sql: "SELECT * FROM events WHERE status = ? AND (created_by = ? OR created_by IS NULL) ORDER BY created_at DESC",
       args: [status, createdBy],
     });
     return r.rows as unknown as EventRow[];
@@ -147,7 +147,7 @@ export async function listEvents(status?: string, createdBy?: string) {
   }
   if (createdBy) {
     const r = await db.execute({
-      sql: "SELECT * FROM events WHERE created_by = ? ORDER BY created_at DESC",
+      sql: "SELECT * FROM events WHERE created_by = ? OR created_by IS NULL ORDER BY created_at DESC",
       args: [createdBy],
     });
     return r.rows as unknown as EventRow[];
@@ -384,7 +384,7 @@ export { verifyPassToken } from "./verify-pass";
 export async function getPassByToken(rawToken: string) {
   const db = await ready();
   const r = await db.execute({
-    sql: `SELECT p.public_id, p.category, p.status, p.scanned_at, p.created_at AS pass_created_at,
+    sql: `SELECT p.public_id, p.category, p.status, p.scanned_at, p.entry_at, p.exit_at, p.created_at AS pass_created_at,
                  a.full_name, a.email, a.phone, a.organization, a.designation, a.city,
                  e.id AS event_id, e.name AS event_name, e.description AS event_description,
                  e.venue, e.mode, e.meeting_url, e.starts_at, e.ends_at
