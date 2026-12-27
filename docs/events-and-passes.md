@@ -11,7 +11,17 @@ This guide describes the event-registration and QR-pass lifecycle, the database 
 5. Use **Pause registration** to close new sign-ups. This changes the event to draft; it does not invalidate passes already issued.
 6. Use **Scanner** to check guests in and out. Use **Pass inventory** to search attendee records and view the recorded gate activity.
 
-Paid ticket metadata can be saved, but paid events remain drafts until a payment provider and checkout verification are integrated. NEXUS does not currently collect or verify event payments.
+### Paid tickets with direct UPI
+
+When creating an event, the organizer chooses **Free** or **Paid**. For a paid event, set the INR ticket amount, organizer UPI ID (VPA, for example `name@oksbi`) and the payee display name. The event can be published once these settings are valid.
+
+Each paid registration creates a pending attendee/payment record and a unique payment reference. NEXUS builds a UPI intent URI and QR with the organizer's VPA, exact amount, INR currency and that reference. Scanning the QR or opening the UPI link launches the attendee's installed UPI app. The QR itself does **not** prove that money reached the organizer.
+
+After paying, the attendee submits the UPI UTR / transaction reference. The organizer compares that UTR, amount and credit against their own bank or UPI transaction history, then chooses **Verify & issue pass** or **Reject / follow up** in the event attendee register. Approval marks the payment paid, activates the attendee, creates the unique pass, and attempts a payment-confirmation email with the downloadable PDF attached. Rejection sends a follow-up email and allows the attendee to resubmit a corrected UTR.
+
+The public registration page checks payment status periodically while open. The attendee should also receive an email for payment instructions and, after approval, the verified pass. Delivery requires a configured Resend or SMTP transport.
+
+**Verification model:** direct-to-VPA UPI payments are reconciled manually. A browser cannot reliably inspect a payer's bank result or query the organizer's bank balance, and an app redirect, QR scan, screenshot or user-entered UTR alone is not proof. NEXUS never auto-activates a pass just because a payment app opened or a UTR was entered. Fully automated confirmation requires the organizer to collect through a payment gateway/bank integration that provides signed server-to-server payment notifications; it is not provided by a generic personal UPI ID QR.
 
 ## Registration data
 
@@ -28,7 +38,7 @@ Optional fields:
 
 The attendee record is stored against the event. A pass is created in the same database write batch, so a failed pass insert does not leave a completed attendee-only registration.
 
-After successful registration, the guest sees their registration summary, unique pass reference, a private digital-pass link, and a PDF download link. The pass email includes the PDF attachment when the configured email transport is available.
+For **free events**, the guest sees their registration summary, unique pass reference, private digital-pass link and PDF download link immediately. For **paid events**, the guest first sees the fixed-amount UPI QR, payee/VPA, unique payment reference and UTR submission form; no active pass is issued until the organizer verifies the bank-side credit. After approval, the guest receives the private pass link and PDF attachment by email when the configured email transport is available.
 
 ## Pass contents and security
 
@@ -52,6 +62,7 @@ Relevant records live in:
 - `events` — event details, owner, schedule, capacity, visibility, and ticket-price metadata
 - `attendees` — registration contact and profile details
 - `passes` — public reference, hashed credential, status, and entry/exit timestamps
+- `event_payments` — unique UPI payment reference, amount, UTR, submitted/paid/rejected status, reviewer and verification timestamps
 - `attendance_logs` — individual scanner actions and operator attribution
 
 Do not manually remove these columns or rename them without updating the compatibility helper and every query that uses them.
@@ -64,6 +75,9 @@ Do not manually remove these columns or rename them without updating the compati
 | Organizer event detail/status | `GET/PATCH /api/events/{eventId}` |
 | Public event detail | `GET /api/public/events/{eventId}` |
 | Guest registration | `POST /api/events/{eventId}/register` |
+| Attendee UTR submission | `POST /api/events/{eventId}/payment/submit` |
+| Public payment status | `GET /api/events/{eventId}/payment/status?reference={reference}` |
+| Organizer payment review | `POST /api/events/{eventId}/payments/{paymentId}/review` |
 | Issue passes for attendees without a pass | `POST /api/events/{eventId}/passes` |
 | Organizer pass inventory | `GET /api/passes` |
 | Private pass display | `/v/{passToken}` |
@@ -77,7 +91,8 @@ Before opening an event:
 - Confirm title, schedule, venue/meeting details and registration capacity.
 - Confirm the event status is **Published**.
 - Open the public registration page once and verify the details displayed.
-- Confirm the email transport is configured if pass delivery by email is required.
+- For paid events, confirm the INR amount, recipient UPI ID and payee display name. Run a low-value test payment and reconcile it against the recipient bank/UPI history.
+- Confirm the email transport is configured if payment instructions and pass delivery by email are required.
 - Test a registration with a test attendee record and check that the PDF downloads and its QR opens the matching pass.
 - Test one scanner check-in and check-out, then confirm both timestamps appear in Pass inventory.
 

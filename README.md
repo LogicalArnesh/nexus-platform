@@ -22,7 +22,7 @@ NEXUS is a modular AI and operations platform built with Next.js. It brings toge
 | **API Key Vault** | Provider credential validation, encrypted-at-rest storage and last-used information |
 | **13 mini-app workspaces** | Focused tools for operations, research, design, workflows, documents, analytics and development |
 | **NEXUS Dropbox** | Public no-login file transfers with private storage, QR links, access codes and sender controls |
-| **Events & digital passes** | Event creation, public registration, attendee records, downloadable QR/PDF passes, organizer inventory and entry/exit scanning ([operations guide](docs/events-and-passes.md)) |
+| **Events, UPI payments & digital passes** | Free/paid event setup, amount-bound UPI QR, UTR reconciliation, organizer payment review, automated status refresh, payment/pass emails, downloadable PDF tickets and entry/exit scanning ([operations guide](docs/events-and-passes.md)) |
 | **Existing platform foundation** | Authentication, organizations, usage and workspace persistence |
 
 ## The 13 mini-app workspaces

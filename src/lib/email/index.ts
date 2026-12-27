@@ -193,6 +193,62 @@ export function passDeliveryHtml(opts: {
   <p style="text-align:center;margin:0;"><a href="${verifyUrl}" style="display:inline-block;background:linear-gradient(90deg,#8B5CF6,#6366F1);color:#fff;text-decoration:none;padding:11px 20px;border-radius:9px;font-weight:600;font-size:12px;">View pass</a></p>
   </div></body></html>`;
 }
+
+export function paidRegistrationPendingHtml(opts: {
+  attendeeName: string; eventName: string; payeeName: string; upiVpa: string;
+  amount: string; reference: string; upiUri: string; continueUrl: string;
+}) {
+  const name = escapeEmailHtml(opts.attendeeName);
+  const eventName = escapeEmailHtml(opts.eventName);
+  const payee = escapeEmailHtml(opts.payeeName);
+  const vpa = escapeEmailHtml(opts.upiVpa);
+  const reference = escapeEmailHtml(opts.reference);
+  const amount = escapeEmailHtml(opts.amount);
+  const uri = escapeEmailHtml(opts.upiUri);
+  const continueUrl = escapeEmailHtml(opts.continueUrl);
+  return `<!doctype html><html><body style="margin:0;padding:28px;background:#07111f;color:#e5edf8;font-family:Arial,sans-serif;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#101b2d;border:1px solid #263a56;border-radius:16px;overflow:hidden;">
+  <tr><td style="padding:22px 26px;background:#0b1423;border-bottom:1px solid #263a56;"><div style="font-weight:800;letter-spacing:3px;color:#8be9f4;">NEXUS EVENTS</div><div style="margin-top:7px;font-size:12px;color:#9db0c8;">Payment instructions · ${eventName}</div></td></tr>
+  <tr><td style="padding:26px;"><p style="font-size:14px;color:#d6e2f1;">Hello ${name}, your registration has been reserved pending payment.</p>
+  <div style="margin:20px 0;padding:18px;border-radius:12px;background:#07111f;border:1px solid #304765;"><div style="font-size:11px;color:#93a8c2;text-transform:uppercase;letter-spacing:1.5px;">Amount to pay</div><div style="font-size:30px;font-weight:800;color:#fff;margin:5px 0;">₹${amount}</div><div style="font-size:12px;color:#a9bbd2;">Pay to <strong style="color:#fff;">${payee}</strong></div><div style="font-family:monospace;color:#65d9e8;margin-top:6px;">${vpa}</div></div>
+  <p style="font-size:12px;color:#9db0c8;">Use the attached QR or open your UPI app. Include this payment reference:</p><div style="padding:12px;border:1px dashed #52708f;border-radius:8px;text-align:center;font-family:monospace;font-weight:700;color:#fff;">${reference}</div>
+  <p style="text-align:center;margin:22px 0;"><a href="${uri}" style="display:inline-block;padding:12px 20px;border-radius:9px;background:#16a6b8;color:#04121b;font-weight:700;text-decoration:none;">Open UPI app</a></p>
+  <p style="font-size:12px;line-height:1.6;color:#f6cb78;"><strong>Important:</strong> Your pass is not active yet. After paying, submit the UTR / transaction reference on the event page. The organizer will match it with the credit in their bank or UPI history before activating your pass.</p>
+  <p style="text-align:center;margin:20px 0 8px;"><a href="${continueUrl}" style="color:#8be9f4;font-size:12px;font-weight:700;">Return to this payment page / submit UTR</a></p>
+  <p style="font-size:11px;color:#71849e;margin-top:22px;">Never share your UPI PIN or OTP. NEXUS will never ask for either.</p></td></tr></table></td></tr></table></body></html>`;
+}
+
+export function paidRegistrationRejectedHtml(opts: {
+  attendeeName: string; eventName: string; reference: string; reason: string;
+}) {
+  return `<!doctype html><html><body style="margin:0;padding:28px;background:#07111f;color:#e5edf8;font-family:Arial,sans-serif;">
+  <div style="max-width:520px;margin:auto;padding:26px;border-radius:14px;background:#101b2d;border:1px solid #263a56;">
+  <div style="font-weight:800;letter-spacing:3px;color:#8be9f4;">NEXUS EVENTS</div>
+  <h2 style="color:#fff;">Payment needs attention</h2>
+  <p style="font-size:14px;color:#c3d0e1;">Hello ${escapeEmailHtml(opts.attendeeName)}, the payment reference for <strong>${escapeEmailHtml(opts.eventName)}</strong> could not be verified yet.</p>
+  <p style="font-size:13px;color:#9db0c8;">Reference: <strong style="color:#fff;">${escapeEmailHtml(opts.reference)}</strong></p>
+  <div style="padding:14px;border-radius:9px;background:#07111f;color:#f5c978;font-size:13px;">${escapeEmailHtml(opts.reason)}</div>
+  <p style="font-size:12px;line-height:1.6;color:#9db0c8;">Please contact the event organizer before making another payment. Do not pay a second time until the first transaction has been checked.</p></div></body></html>`;
+}
+
+export function paidRegistrationVerifiedHtml(opts: {
+  attendeeName: string; eventName: string; amount: string; reference: string;
+  utr: string; passUrl: string;
+}) {
+  return `<!doctype html><html><body style="margin:0;padding:28px;background:#07111f;color:#e5edf8;font-family:Arial,sans-serif;">
+  <div style="max-width:520px;margin:auto;padding:26px;border-radius:14px;background:#101b2d;border:1px solid #263a56;">
+  <div style="font-weight:800;letter-spacing:3px;color:#8be9f4;">NEXUS EVENTS</div>
+  <div style="margin:22px 0;padding:14px;border-radius:10px;background:#0d3029;border:1px solid #1b6b56;color:#86efc0;font-size:12px;font-weight:700;">PAYMENT VERIFIED</div>
+  <h2 style="color:#fff;">Your pass is ready, ${escapeEmailHtml(opts.attendeeName)}.</h2>
+  <p style="font-size:14px;color:#c3d0e1;">Your payment for <strong>${escapeEmailHtml(opts.eventName)}</strong> has been matched and approved by the organizer.</p>
+  <table role="presentation" width="100%" style="font-size:12px;color:#a9bbd2;"><tr><td style="padding:7px 0;">Amount</td><td align="right" style="color:#fff;font-weight:700;">₹${escapeEmailHtml(opts.amount)}</td></tr>
+  <tr><td style="padding:7px 0;">Payment reference</td><td align="right" style="color:#fff;">${escapeEmailHtml(opts.reference)}</td></tr>
+  <tr><td style="padding:7px 0;">UTR submitted</td><td align="right" style="color:#fff;">${escapeEmailHtml(opts.utr)}</td></tr></table>
+  <p style="text-align:center;margin:24px 0 8px;"><a href="${escapeEmailHtml(opts.passUrl)}" style="display:inline-block;padding:12px 20px;border-radius:9px;background:#16a6b8;color:#04121b;font-weight:700;text-decoration:none;">View digital pass</a></p>
+  <p style="font-size:11px;color:#71849e;">Your PDF pass is attached. Keep the QR code private and present it at the entrance.</p></div></body></html>`;
+}
+
 function escapeEmailHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => {
     const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };

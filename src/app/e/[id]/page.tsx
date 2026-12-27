@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { Calendar, MapPin, Users, Loader2, CheckCircle2 } from "lucide-react";
+import { Calendar, MapPin, Users, Loader2, CheckCircle2, Clock, ShieldCheck, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 type Ev = {
@@ -35,6 +35,12 @@ export default function PublicEventPage() {
     attendee?: { fullName?: string; email?: string; phone?: string | null; organization?: string | null; designation?: string | null; city?: string | null };
     message?: string;
   } | null>(null);
+  const [payment, setPayment] = useState<{ paymentId: string; reference: string; amount: string; currency: string; payeeName: string; upiVpa: string; upiUri: string; qrDataUrl: string; emailSent: boolean; passUrl?: string | null; passDownloadUrl?: string | null } | null>(null);
+  const [paymentStatus, setPaymentStatus] = useState("pending");
+  const [utr, setUtr] = useState("");
+  const [payerVpa, setPayerVpa] = useState("");
+  const [paymentMessage, setPaymentMessage] = useState<string | null>(null);
+  const [paymentSubmitting, setPaymentSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({
     fullName: "",
@@ -47,7 +53,9 @@ export default function PublicEventPage() {
   });
 
   useEffect(() => {
-    fetch(`/api/public/events/${id}`)
+    const paymentReference = new URLSearchParams(window.location.search).get("payment");
+    const paymentQuery = paymentReference ? `?payment=${encodeURIComponent(paymentReference)}` : "";
+    fetch(`/api/public/events/${id}${paymentQuery}`)
       .then((r) => r.json())
       .then((d) => {
         if (d.event) {
@@ -56,6 +64,42 @@ export default function PublicEventPage() {
         }
       })
       .finally(() => setLoading(false));
+  }, [id]);
+
+  useEffect(() => {
+    const reference = new URLSearchParams(window.location.search).get("payment");
+    if (!reference) return;
+    let active = true;
+    fetch(`/api/events/${id}/payment/status?reference=${encodeURIComponent(reference)}&qr=1`, { cache: "no-store" })
+      .then(async (response) => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Payment reference could not be found.");
+        return data.payment;
+      })
+      .then((p) => {
+        if (!active || !p) return;
+        setPayment({
+          paymentId: "",
+          reference: p.reference,
+          amount: p.amount,
+          currency: p.currency || "INR",
+          payeeName: p.payeeName,
+          upiVpa: p.upiVpa,
+          upiUri: p.upiUri || "",
+          qrDataUrl: p.qrDataUrl || "",
+          emailSent: Boolean(p.emailSent),
+          passUrl: p.passUrl || null,
+          passDownloadUrl: p.passDownloadUrl || null,
+        });
+        setPaymentStatus(p.status || "pending");
+        if (p.status === "paid") setPaymentMessage(p.emailSent ? "Payment verified. Your pass and PDF were sent to the registration email." : "Payment verified. Email delivery is unavailable, but your pass can be opened or downloaded below.");
+        else if (p.status === "submitted") setPaymentMessage("Your UTR is already submitted and waiting for organizer verification.");
+        else if (p.status === "rejected") setPaymentMessage(p.rejectionReason || "The transaction needs attention. Contact the organizer before making another payment.");
+      })
+      .catch((reason) => {
+        if (active) setError(reason instanceof Error ? reason.message : "Payment link could not be restored.");
+      });
+    return () => { active = false; };
   }, [id]);
 
   async function register(e: React.FormEvent) {
@@ -70,6 +114,13 @@ export default function PublicEventPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Registration failed");
+      if (data.paymentPending && data.payment) {
+        setPayment(data.payment);
+        setPaymentStatus("pending");
+        setPaymentMessage(null);
+        setDone(null);
+        return;
+      }
       setDone({
         passUrl: data.passUrl,
         passDownloadUrl: data.passDownloadUrl,
@@ -81,6 +132,62 @@ export default function PublicEventPage() {
       setError(err instanceof Error ? err.message : "Failed");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+
+  useEffect(() => {
+    if (!payment?.reference) return;
+    let active = true;
+    const checkStatus = async () => {
+      try {
+        const response = await fetch(`/api/events/${id}/payment/status?reference=${encodeURIComponent(payment.reference)}`, { cache: "no-store" });
+        const data = await response.json();
+        if (active && response.ok && data.payment?.status) {
+          setPaymentStatus(String(data.payment.status));
+          if (data.payment.status === "paid") {
+            setPayment((current) => current ? {
+              ...current,
+              emailSent: Boolean(data.payment.emailSent),
+              passUrl: data.payment.passUrl || null,
+              passDownloadUrl: data.payment.passDownloadUrl || null,
+            } : current);
+            setPaymentMessage(data.payment.emailSent
+              ? "Payment verified. Your active pass and PDF have been sent to your registration email."
+              : "Payment verified. Email delivery is unavailable, but your pass can be opened or downloaded below.");
+          } else if (data.payment.status === "rejected") {
+            setPaymentMessage(data.payment.rejectionReason || "The organizer could not match this transaction. Contact the organizer before paying again.");
+          }
+        }
+      } catch {
+        // A temporary network issue does not change the payment state.
+      }
+    };
+    void checkStatus();
+    const timer = window.setInterval(checkStatus, 8000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [id, payment?.reference]);
+
+  async function submitUtr(e: React.FormEvent) {
+    e.preventDefault();
+    if (!payment) return;
+    setPaymentSubmitting(true);
+    setPaymentMessage(null);
+    setError(null);
+    try {
+      const response = await fetch(`/api/events/${id}/payment/submit`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reference: payment.reference, utr, payerVpa: payerVpa || undefined }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not submit the UTR.");
+      setPaymentStatus(data.status || "submitted");
+      setPaymentMessage(data.status === "paid" ? "This payment is already verified." : "UTR submitted. Your registration is awaiting organizer verification.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not submit the UTR.");
+    } finally {
+      setPaymentSubmitting(false);
     }
   }
 
@@ -135,12 +242,75 @@ export default function PublicEventPage() {
             {event.is_paid ? <span className="text-xs text-amber-300">{event.currency || "INR"} {((event.price_cents || 0) / 100).toFixed(2)}</span> : null}
             <span className="flex items-center gap-1.5">
               <Users className="h-4 w-4 text-violet-400" />
-              {stats.attendees}{event.capacity ? ` / ${event.capacity}` : ""} registered
+              {stats.attendees}{event.capacity ? ` / ${event.capacity}` : ""} registrations
             </span>
           </div>
         </motion.div>
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }} className="mt-10 rounded-2xl border border-slate-800 bg-slate-900/50 p-6">
-          {done ? (
+          {payment ? (
+            <div className="space-y-5 py-2">
+              <div className="text-center">
+                {paymentStatus === "paid" ? <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-400" /> : paymentStatus === "rejected" ? <Clock className="mx-auto h-12 w-12 text-amber-300" /> : <Clock className="mx-auto h-12 w-12 text-cyan-300 animate-pulse" />}
+                <h2 className="mt-3 text-xl font-semibold">{paymentStatus === "paid" ? "Payment verified" : paymentStatus === "rejected" ? "Payment needs attention" : paymentStatus === "submitted" ? "Awaiting verification" : "Complete your payment"}</h2>
+                <p className="mt-1 text-sm text-slate-400">Your place is reserved for {payment.currency} {payment.amount}. A pass is issued only after the organizer verifies the credit.</p>
+              </div>
+              <div className="grid gap-5 sm:grid-cols-[220px_1fr] items-center rounded-2xl border border-slate-700 bg-[#07111f] p-4">
+                <div className="rounded-xl bg-white p-3 mx-auto">
+                  {paymentStatus !== "paid" && payment.qrDataUrl ? <img src={payment.qrDataUrl} alt="Fixed amount UPI payment QR" className="w-48 h-48 object-contain" /> : <div className="flex h-48 w-48 flex-col items-center justify-center gap-2 text-center text-emerald-700"><ShieldCheck className="h-8 w-8" /><span className="text-xs font-semibold">Payment verified</span></div>}
+                </div>
+                <div className="space-y-3 text-sm">
+                  <div><p className="text-[11px] uppercase tracking-wider text-slate-500">Payee</p><p className="font-semibold">{payment.payeeName}</p></div>
+                  <div><p className="text-[11px] uppercase tracking-wider text-slate-500">UPI ID</p><p className="font-mono text-cyan-300 break-all">{payment.upiVpa}</p></div>
+                  <div><p className="text-[11px] uppercase tracking-wider text-slate-500">Exact amount</p><p className="text-2xl font-bold text-white">₹{payment.amount}</p></div>
+                  <div><p className="text-[11px] uppercase tracking-wider text-slate-500">Payment reference</p><p className="font-mono text-emerald-300 break-all">{payment.reference}</p></div>
+                  {paymentStatus !== "paid" && payment.upiUri ? <a href={payment.upiUri} className="inline-flex items-center justify-center gap-2 rounded-xl bg-cyan-500 px-4 py-2.5 font-semibold text-slate-950 hover:bg-cyan-400 transition-colors">
+                    Open UPI app <ExternalLink className="h-4 w-4" />
+                  </a> : null}
+                </div>
+              </div>
+              {paymentStatus === "paid" && (payment.passUrl || payment.passDownloadUrl) ? (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {payment.passUrl ? <a href={payment.passUrl} className="inline-flex items-center justify-center rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400">Open digital pass</a> : null}
+                  {payment.passDownloadUrl ? <a href={payment.passDownloadUrl} download className="inline-flex items-center justify-center rounded-xl border border-emerald-500/40 px-4 py-2.5 text-sm font-semibold text-emerald-200 hover:bg-emerald-500/10">Download PDF ticket</a> : null}
+                </div>
+              ) : null}
+              {paymentStatus === "paid" ? (
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-center text-sm text-emerald-200">
+                  <ShieldCheck className="mx-auto mb-2 h-5 w-5" />
+                  {paymentMessage || (payment.emailSent ? "Payment verified. Check your email for the pass and PDF ticket." : "Payment verified. Use the pass links below to open or download your ticket.")}
+                </div>
+              ) : paymentStatus === "submitted" ? (
+                <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-4 text-center text-sm text-cyan-100">
+                  <Clock className="mx-auto mb-2 h-5 w-5" />
+                  {paymentMessage || "Your UTR is with the organizer for manual verification."}
+                  <p className="mt-2 text-xs text-cyan-100/70">This page checks the payment status automatically every few seconds.</p>
+                </div>
+              ) : (
+                <form onSubmit={submitUtr} className="space-y-3 rounded-xl border border-slate-700 bg-black/20 p-4">
+                  <div>
+                    <h3 className="font-semibold">After paying, submit your UTR</h3>
+                    <p className="mt-1 text-xs leading-5 text-slate-400">Find the UTR / bank transaction reference in your UPI app's transaction details. A screenshot or an app redirect is not treated as proof of payment.</p>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs text-slate-400">UPI UTR / transaction reference *</label>
+                      <input required minLength={6} maxLength={40} value={utr} onChange={(e) => setUtr(e.target.value)} placeholder="e.g. 423812345678" className="w-full rounded-lg border border-slate-700 bg-[#070b14] px-3 py-2.5 text-sm outline-none focus:border-cyan-400" />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs text-slate-400">Your payer UPI ID (optional)</label>
+                      <input value={payerVpa} onChange={(e) => setPayerVpa(e.target.value)} placeholder="you@upi" className="w-full rounded-lg border border-slate-700 bg-[#070b14] px-3 py-2.5 text-sm outline-none focus:border-cyan-400" />
+                    </div>
+                  </div>
+                  {paymentMessage && <p className="text-xs text-amber-200">{paymentMessage}</p>}
+                  {error && <p className="text-sm text-red-400">{error}</p>}
+                  <Button type="submit" disabled={paymentSubmitting || !utr.trim()} className="w-full">
+                    {paymentSubmitting ? <><Loader2 className="h-4 w-4 animate-spin" /> Submitting…</> : paymentStatus === "rejected" ? "Resubmit transaction reference" : "Submit payment reference"}
+                  </Button>
+                </form>
+              )}
+              {!payment.emailSent && <p className="text-center text-xs text-amber-300">Email delivery is not confirmed yet. Keep this page open and contact the organizer if you do not receive payment instructions by email.</p>}
+            </div>
+          ) : done ? (
             <div className="space-y-5 py-2">
               <div className="text-center">
                 <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-400" />
@@ -204,7 +374,7 @@ export default function PublicEventPage() {
               </div>
               {error ? <p className="text-sm text-red-400 bg-red-500/10 rounded-lg px-3 py-2">{error}</p> : null}
               <Button type="submit" className="w-full" disabled={submitting}>
-                {submitting ? <><Loader2 className="h-4 w-4 animate-spin" /> Registering…</> : "Register & get pass"}
+                {submitting ? <><Loader2 className="h-4 w-4 animate-spin" /> Registering…</> : event.is_paid ? "Continue to payment" : "Register & get pass"}
               </Button>
             </form>
           )}

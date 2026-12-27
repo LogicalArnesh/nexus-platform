@@ -41,9 +41,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const parsed = updateSchema.safeParse(await req.json());
     if (!parsed.success) return NextResponse.json({ error: "Choose a valid event status." }, { status: 400 });
     if (current.is_paid && parsed.data.status === "published") {
-      return NextResponse.json({
-        error: "This event has paid ticket pricing but no payment provider is connected yet. It cannot be published for registration."
-      }, { status: 400 });
+      const validVpa = /^[A-Za-z0-9._-]{2,}@[A-Za-z0-9.-]{2,}$/.test(String(current.payment_vpa || ""));
+      if (!validVpa || Number(current.price_cents || 0) < 1 || String(current.currency || "INR").toUpperCase() !== "INR") {
+        return NextResponse.json({
+          error: "Complete the event's INR price and valid UPI ID before opening paid registration."
+        }, { status: 400 });
+      }
     }
     const event = await updateEventStatus(id, parsed.data.status);
     if (!event) return NextResponse.json({ error: "Event not found" }, { status: 404 });

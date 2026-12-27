@@ -41,6 +41,8 @@ const createSchema = z.object({
   isPaid: z.boolean().optional(),
   priceCents: z.number().int().min(0).optional(),
   currency: z.string().max(8).optional(),
+  upiVpa: z.string().trim().max(100).optional(),
+  upiPayeeName: z.string().trim().max(120).optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -66,10 +68,17 @@ export async function POST(req: NextRequest) {
     if (data.startsAt && data.endsAt && Date.parse(data.endsAt) <= Date.parse(data.startsAt)) {
       return NextResponse.json({ error: "The event end must be after its start." }, { status: 400 });
     }
-    if (data.isPaid && data.status === "published") {
-      return NextResponse.json({
-        error: "Paid registration cannot be published until a payment provider is connected. Save this event as a draft for now."
-      }, { status: 400 });
+    if (data.isPaid) {
+      const vpa = (data.upiVpa || "").trim();
+      if (!Number.isSafeInteger(data.priceCents) || !data.priceCents || data.priceCents < 1) {
+        return NextResponse.json({ error: "Set a ticket price greater than zero." }, { status: 400 });
+      }
+      if (!/^[A-Za-z0-9._-]{2,}@[A-Za-z0-9.-]{2,}$/.test(vpa)) {
+        return NextResponse.json({ error: "Enter a valid UPI ID, for example name@oksbi." }, { status: 400 });
+      }
+      if ((data.currency || "INR").toUpperCase() !== "INR") {
+        return NextResponse.json({ error: "Direct UPI payments are supported in INR only." }, { status: 400 });
+      }
     }
     const event = await createEvent({
       name: data.name,
@@ -84,7 +93,9 @@ export async function POST(req: NextRequest) {
       coverUrl: data.coverUrl || undefined,
       isPaid: data.isPaid,
       priceCents: data.priceCents,
-      currency: data.currency,
+      currency: data.currency || "INR",
+      upiVpa: data.upiVpa,
+      upiPayeeName: data.upiPayeeName,
       createdBy: user.id,
     });
     return NextResponse.json({ ok: true, event }, { status: 201 });
