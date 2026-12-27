@@ -26,15 +26,42 @@ async function ensureEventColumns() {
   const result = await db.execute("PRAGMA table_info(events)");
   const existing = new Set(result.rows.map((row) => String(row.name)));
   const additions: Array<[string, string]> = [
+    // Existing Turso databases are not changed by CREATE TABLE IF NOT EXISTS.
+    // Keep this compatibility migration exhaustive for columns used by event APIs.
     ["org_id", "ALTER TABLE events ADD COLUMN org_id TEXT"],
+    ["description", "ALTER TABLE events ADD COLUMN description TEXT"],
+    ["venue", "ALTER TABLE events ADD COLUMN venue TEXT"],
     ["mode", "ALTER TABLE events ADD COLUMN mode TEXT NOT NULL DEFAULT 'offline'"],
     ["meeting_url", "ALTER TABLE events ADD COLUMN meeting_url TEXT"],
     ["starts_at", "ALTER TABLE events ADD COLUMN starts_at TEXT"],
     ["ends_at", "ALTER TABLE events ADD COLUMN ends_at TEXT"],
     ["capacity", "ALTER TABLE events ADD COLUMN capacity INTEGER DEFAULT 0"],
+    ["status", "ALTER TABLE events ADD COLUMN status TEXT NOT NULL DEFAULT 'draft'"],
     ["cover_url", "ALTER TABLE events ADD COLUMN cover_url TEXT"],
     ["created_by", "ALTER TABLE events ADD COLUMN created_by TEXT"],
-    ["updated_at", "ALTER TABLE events ADD COLUMN updated_at TEXT DEFAULT '1970-01-01 00:00:00'"],
+    ["created_at", "ALTER TABLE events ADD COLUMN created_at TEXT DEFAULT (datetime('now'))"],
+    ["updated_at", "ALTER TABLE events ADD COLUMN updated_at TEXT DEFAULT (datetime('now'))"],
+  ];
+  for (const [column, sql] of additions) {
+    if (!existing.has(column)) {
+      await db.execute(sql);
+      existing.add(column);
+    }
+  }
+}
+
+async function ensureAttendeeColumns() {
+  const db = getDb();
+  const result = await db.execute("PRAGMA table_info(attendees)");
+  const existing = new Set(result.rows.map((row) => String(row.name)));
+  const additions: Array<[string, string]> = [
+    ["organization", "ALTER TABLE attendees ADD COLUMN organization TEXT"],
+    ["designation", "ALTER TABLE attendees ADD COLUMN designation TEXT"],
+    ["city", "ALTER TABLE attendees ADD COLUMN city TEXT"],
+    ["notes", "ALTER TABLE attendees ADD COLUMN notes TEXT"],
+    ["phone", "ALTER TABLE attendees ADD COLUMN phone TEXT"],
+    ["category", "ALTER TABLE attendees ADD COLUMN category TEXT DEFAULT 'General'"],
+    ["status", "ALTER TABLE attendees ADD COLUMN status TEXT NOT NULL DEFAULT 'registered'"],
   ];
   for (const [column, sql] of additions) {
     if (!existing.has(column)) {
@@ -55,7 +82,7 @@ function appBaseUrl() {
 async function ready() {
   await ensureSchema();
   if (!eventSchemaPromise) {
-    eventSchemaPromise = ensureEventColumns().catch((error) => {
+    eventSchemaPromise = Promise.all([ensureEventColumns(), ensureAttendeeColumns()]).then(() => undefined).catch((error) => {
       eventSchemaPromise = null;
       throw error;
     });
@@ -79,19 +106,42 @@ export type EventRow = {
   cover_url?: string | null;
 };
 
-type AttendeeRow = {
+export type AttendeeRow = {
   id: string;
   full_name: string;
   email: string;
+  phone: string | null;
+  organization: string | null;
+  designation: string | null;
+  city: string | null;
+  notes: string | null;
   category: string;
+  status: string;
+  created_at: string;
+  pass_public_id: string | null;
+  pass_status: string | null;
 };
 
-export async function listEvents(status?: string) {
+export async function listEvents(status?: string, createdBy?: string) {
   const db = await ready();
+  if (status && createdBy) {
+    const r = await db.execute({
+      sql: "SELECT * FROM events WHERE status = ? AND created_by = ? ORDER BY created_at DESC",
+      args: [status, createdBy],
+    });
+    return r.rows as unknown as EventRow[];
+  }
   if (status) {
     const r = await db.execute({
       sql: "SELECT * FROM events WHERE status = ? ORDER BY created_at DESC",
       args: [status],
+    });
+    return r.rows as unknown as EventRow[];
+  }
+  if (createdBy) {
+    const r = await db.execute({
+      sql: "SELECT * FROM events WHERE created_by = ? ORDER BY created_at DESC",
+      args: [createdBy],
     });
     return r.rows as unknown as EventRow[];
   }
@@ -185,7 +235,11 @@ export async function countPasses(eventId: string) {
 export async function listAttendees(eventId: string): Promise<AttendeeRow[]> {
   const db = await ready();
   const r = await db.execute({
-    sql: "SELECT * FROM attendees WHERE event_id = ? ORDER BY created_at DESC",
+    sql: `SELECT a.*, p.public_id AS pass_public_id, p.status AS pass_status
+          FROM attendees a
+          LEFT JOIN passes p ON p.attendee_id = a.id
+          WHERE a.event_id = ?
+          ORDER BY a.created_at DESC`,
     args: [eventId],
   });
   return r.rows as unknown as AttendeeRow[];
@@ -196,6 +250,10 @@ export async function registerForEvent(input: {
   fullName: string;
   email: string;
   phone?: string;
+  organization?: string;
+  designation?: string;
+  city?: string;
+  notes?: string;
   category?: string;
 }) {
   const db = await ready();
@@ -215,34 +273,48 @@ export async function registerForEvent(input: {
   if (existing.rows.length > 0) return { ok: false as const, error: "Already registered with this email" };
 
   const attendeeId = id("att");
-  await db.execute({
-    sql: `INSERT INTO attendees (id, event_id, full_name, email, phone, category, status) VALUES (?, ?, ?, ?, ?, ?, 'registered')`,
-    args: [
-      attendeeId,
-      input.eventId,
-      input.fullName.trim(),
-      email,
-      input.phone || null,
-      input.category || "General",
-    ],
-  });
-
   const passToken = token();
   const passId = id("pass");
   const publicId = pubId();
-  await db.execute({
-    sql: `INSERT INTO passes (id, event_id, attendee_id, public_id, token_hash, category, status) VALUES (?, ?, ?, ?, ?, ?, 'active')`,
-    args: [passId, input.eventId, attendeeId, publicId, hash(passToken), input.category || "General"],
-  });
+  const normalizedName = input.fullName.trim();
+  const category = input.category?.trim() || "General";
+
+  // Store the registration and its pass together so a failed pass insert cannot
+  // leave an attendee registered without a usable ticket.
+  await db.batch([
+    {
+      sql: `INSERT INTO attendees
+            (id, event_id, full_name, email, phone, organization, designation, city, notes, category, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'registered')`,
+      args: [
+        attendeeId,
+        input.eventId,
+        normalizedName,
+        email,
+        input.phone?.trim() || null,
+        input.organization?.trim() || null,
+        input.designation?.trim() || null,
+        input.city?.trim() || null,
+        input.notes?.trim() || null,
+        category,
+      ],
+    },
+    {
+      sql: `INSERT INTO passes (id, event_id, attendee_id, public_id, token_hash, category, status)
+            VALUES (?, ?, ?, ?, ?, ?, 'active')`,
+      args: [passId, input.eventId, attendeeId, publicId, hash(passToken), category],
+    },
+  ], "write");
 
   const passUrl = `${appBaseUrl()}/v/${passToken}`;
+  const passDownloadUrl = `${appBaseUrl()}/api/passes/${passToken}/download`;
 
   try {
     await sendEmail({
       to: email,
       subject: `Confirmed · ${event.name}`,
       html: registrationConfirmationHtml({
-        attendeeName: input.fullName.trim(),
+        attendeeName: normalizedName,
         eventName: event.name,
         eventDate: event.starts_at || undefined,
         venue: event.venue || undefined,
@@ -252,16 +324,51 @@ export async function registerForEvent(input: {
       to: email,
       subject: `Your pass · ${event.name}`,
       html: passDeliveryHtml({
-        attendeeName: input.fullName.trim(),
+        attendeeName: normalizedName,
         eventName: event.name,
         verifyUrl: passUrl,
       }),
+      attachments: [{
+        filename: `NEXUS-PASS-${publicId}.pdf`,
+        content: Buffer.from(await (await import("./pass-pdf")).generatePassPdf({
+          token: passToken,
+          publicId,
+          attendeeName: normalizedName,
+          attendeeEmail: email,
+          attendeePhone: input.phone || undefined,
+          organization: input.organization || undefined,
+          designation: input.designation || undefined,
+          city: input.city || undefined,
+          eventName: event.name,
+          venue: event.venue || undefined,
+          startsAt: event.starts_at || undefined,
+          endsAt: event.ends_at || undefined,
+          category,
+        })),
+        contentType: "application/pdf",
+      }],
     });
   } catch (e) {
     console.error("[register emails]", e);
   }
 
-  return { ok: true as const, attendeeId, passId, publicId, passUrl, passToken };
+  return {
+    ok: true as const,
+    attendeeId,
+    passId,
+    publicId,
+    passUrl,
+    passDownloadUrl,
+    attendee: {
+      fullName: normalizedName,
+      email,
+      phone: input.phone || null,
+      organization: input.organization || null,
+      designation: input.designation || null,
+      city: input.city || null,
+      category,
+    },
+  };
 }
 
 export { verifyPassToken } from "./verify-pass";
@@ -269,7 +376,14 @@ export { verifyPassToken } from "./verify-pass";
 export async function getPassByToken(rawToken: string) {
   const db = await ready();
   const r = await db.execute({
-    sql: `SELECT p.public_id, p.category, p.status, p.scanned_at, a.full_name, e.name as event_name, e.venue, e.starts_at FROM passes p JOIN attendees a ON a.id = p.attendee_id JOIN events e ON e.id = p.event_id WHERE p.token_hash = ?`,
+    sql: `SELECT p.public_id, p.category, p.status, p.scanned_at, p.created_at AS pass_created_at,
+                 a.full_name, a.email, a.phone, a.organization, a.designation, a.city,
+                 e.id AS event_id, e.name AS event_name, e.description AS event_description,
+                 e.venue, e.mode, e.meeting_url, e.starts_at, e.ends_at
+          FROM passes p
+          JOIN attendees a ON a.id = p.attendee_id
+          JOIN events e ON e.id = p.event_id
+          WHERE p.token_hash = ?`,
     args: [hash(rawToken)],
   });
   return (r.rows[0] as unknown as Record<string, unknown>) || null;
