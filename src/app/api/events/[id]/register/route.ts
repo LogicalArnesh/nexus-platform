@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { registerForEvent } from "@/lib/events/service";
+import { createPaidRegistration, getEvent, registerForEvent } from "@/lib/events/service";
 
 const schema = z.object({
   fullName: z.string().trim().min(2).max(120),
@@ -18,6 +18,33 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const { id } = await params;
     const body = schema.safeParse(await req.json());
     if (!body.success) return NextResponse.json({ error: "Invalid registration data" }, { status: 400 });
+
+    const event = await getEvent(id);
+    if (!event) return NextResponse.json({ error: "Event not found" }, { status: 404 });
+
+    if (event.is_paid) {
+      const result = await createPaidRegistration({ eventId: id, ...body.data });
+      if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+      return NextResponse.json({
+        ok: true,
+        paymentPending: true,
+        payment: {
+          paymentId: result.paymentId,
+          reference: result.reference,
+          amountPaise: result.amountPaise,
+          amount: result.amount,
+          currency: result.currency,
+          payeeName: result.payeeName,
+          upiVpa: result.upiVpa,
+          upiUri: result.upiUri,
+          qrDataUrl: result.qrDataUrl,
+          emailSent: result.emailSent,
+        },
+        attendee: result.attendee,
+        message: "Registration reserved. Complete the UPI transfer and submit the UTR. Your pass activates only after the organizer verifies the credit.",
+      });
+    }
+
     const result = await registerForEvent({ eventId: id, ...body.data });
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
     return NextResponse.json({
@@ -26,7 +53,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       passDownloadUrl: result.passDownloadUrl,
       publicId: result.publicId,
       attendee: result.attendee,
-      message: "Registration confirmed. Your pass is ready to view and download; a copy is also sent by email when delivery is configured."
+      message: "Registration confirmed. Your pass is ready to view and download; a copy is also sent by email when delivery is configured.",
     });
   } catch (e) {
     console.error("[register]", e);

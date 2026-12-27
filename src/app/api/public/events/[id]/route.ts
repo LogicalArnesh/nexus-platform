@@ -1,14 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
-import { countAttendees, getEvent } from "@/lib/events/service";
+import { countAttendees, getEvent, getPublicPaymentStatus } from "@/lib/events/service";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
     const event = await getEvent(id);
-    if (!event || event.status !== "published") {
-      return NextResponse.json({ error: "Event not found" }, { status: 404 });
+    if (!event) return NextResponse.json({ error: "Event not found" }, { status: 404 });
+    const paymentReference = req.nextUrl.searchParams.get("payment");
+    if (event.status !== "published") {
+      if (!paymentReference || !(await getPublicPaymentStatus(id, paymentReference))) {
+        return NextResponse.json({ error: "Event not found" }, { status: 404 });
+      }
     }
     const attendees = await countAttendees(id);
     return NextResponse.json({
@@ -28,7 +32,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
         currency: event.currency,
       },
       stats: { attendees },
-    }, { headers: { "Cache-Control": "no-store, public, max-age=30" } });
+    }, { headers: { "Cache-Control": "no-store, private, max-age=0" } });
   } catch (error) {
     console.error("[public event detail]", error);
     return NextResponse.json({ error: "Could not load this event." }, { status: 500 });

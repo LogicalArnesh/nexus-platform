@@ -25,6 +25,8 @@ export default function NewEventPage() {
     isPaid: false,
     price: "",
     currency: "INR",
+    upiVpa: "",
+    upiPayeeName: "",
   });
 
   async function onSubmit(e: React.FormEvent) {
@@ -42,13 +44,15 @@ export default function NewEventPage() {
           startsAt: form.startsAt ? new Date(form.startsAt).toISOString() : undefined,
           endsAt: form.endsAt ? new Date(form.endsAt).toISOString() : undefined,
           capacity: Number(form.capacity) || 0,
-          status: form.isPaid ? "draft" : form.status,
+          status: form.status,
           mode: form.mode,
           meetingUrl: form.meetingUrl || undefined,
           coverUrl: form.coverUrl || undefined,
           isPaid: form.isPaid,
           priceCents: form.isPaid ? Math.round(Number(form.price || 0) * 100) : 0,
-          currency: form.currency,
+          currency: form.isPaid ? "INR" : form.currency,
+          upiVpa: form.isPaid ? form.upiVpa : undefined,
+          upiPayeeName: form.isPaid ? form.upiPayeeName : undefined,
         }),
       });
       const data = await res.json();
@@ -180,11 +184,11 @@ export default function NewEventPage() {
           <div className="flex items-center justify-between">
             <div>
               <p className="text-sm font-medium">Ticket pricing</p>
-              <p className="text-[11px] text-nexus-muted">Paid checkout is not connected yet. Paid events are saved as drafts until payments are configured.</p>
+              <p className="text-[11px] text-nexus-muted">Set a fixed ticket amount and the UPI ID that should receive it. Each attendee gets a unique amount-and-reference QR.</p>
             </div>
             <button
               type="button"
-              onClick={() => setForm({ ...form, isPaid: !form.isPaid, status: !form.isPaid ? "draft" : form.status })}
+              onClick={() => setForm({ ...form, isPaid: !form.isPaid })}
               className={`text-xs px-3 py-1.5 rounded-lg border ${
                 form.isPaid
                   ? "border-amber-500/40 text-amber-200 bg-amber-500/10"
@@ -200,7 +204,7 @@ export default function NewEventPage() {
                 <label className="block text-[11px] text-nexus-muted mb-1">Price</label>
                 <input
                   type="number"
-                  min={0}
+                  min={0.01}
                   step="0.01"
                   value={form.price}
                   onChange={(e) => setForm({ ...form, price: e.target.value })}
@@ -210,15 +214,18 @@ export default function NewEventPage() {
               </div>
               <div>
                 <label className="block text-[11px] text-nexus-muted mb-1">Currency</label>
-                <select
-                  value={form.currency}
-                  onChange={(e) => setForm({ ...form, currency: e.target.value })}
-                  className="w-full rounded-lg border border-nexus-border bg-nexus-bg px-3 py-2 text-sm outline-none focus:border-violet-500"
-                >
-                  <option value="INR">INR</option>
-                  <option value="USD">USD</option>
-                  <option value="EUR">EUR</option>
-                </select>
+                <div className="rounded-lg border border-nexus-border bg-nexus-bg px-3 py-2 text-sm text-nexus-muted">INR · Indian UPI</div>
+              </div>
+              <div className="sm:col-span-2 space-y-3">
+                <div>
+                  <label className="block text-[11px] text-nexus-muted mb-1">Organizer UPI ID *</label>
+                  <input required value={form.upiVpa} onChange={(e) => setForm({ ...form, upiVpa: e.target.value.trim() })} placeholder="yourname@oksbi" className="w-full rounded-lg border border-nexus-border bg-nexus-bg px-3 py-2 text-sm outline-none focus:border-violet-500" />
+                  <p className="mt-1 text-[10px] text-nexus-muted">Payments go directly to this VPA. Verify the credits in your own UPI/bank app.</p>
+                </div>
+                <div>
+                  <label className="block text-[11px] text-nexus-muted mb-1">Payee display name</label>
+                  <input value={form.upiPayeeName} onChange={(e) => setForm({ ...form, upiPayeeName: e.target.value })} placeholder="Name shown in the UPI app (defaults to event name)" className="w-full rounded-lg border border-nexus-border bg-nexus-bg px-3 py-2 text-sm outline-none focus:border-violet-500" />
+                </div>
               </div>
             </div>
           )}
@@ -226,15 +233,15 @@ export default function NewEventPage() {
         <div>
           <label className="block text-xs text-nexus-muted mb-1.5">Visibility</label>
           <select
-            value={form.isPaid ? "draft" : form.status}
-            disabled={form.isPaid}
+            value={form.status}
+            disabled={false}
             onChange={(e) => setForm({ ...form, status: e.target.value as "draft" | "published" })}
             className="w-full rounded-xl border border-nexus-border bg-nexus-bg px-4 py-2.5 text-sm outline-none focus:border-violet-500 disabled:opacity-60"
           >
             <option value="published">Published — open public registration</option>
             <option value="draft">Draft</option>
           </select>
-          {form.isPaid && <p className="text-xs text-amber-300 mt-2">Connect a payment provider before opening paid registration. This event will remain a draft.</p>}
+          {form.isPaid && <p className="text-xs text-amber-300 mt-2">Paid registrations stay pending until the attendee submits a UTR and you confirm the matching credit. A digital pass and confirmation email are sent only after verification.</p>}
         </div>
         {error && <p className="text-sm text-red-400 bg-red-500/10 rounded-lg px-3 py-2">{error}</p>}
         <Button type="submit" disabled={loading} className="w-full">

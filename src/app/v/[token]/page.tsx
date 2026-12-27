@@ -27,6 +27,9 @@ type PassDetails = {
   starts_at: string | null;
   ends_at: string | null;
   pass_created_at: string;
+  payment_amount_paise?: number | null;
+  payment_reference?: string | null;
+  payment_utr?: string | null;
 };
 
 export default function DigitalPassPage() {
@@ -92,6 +95,13 @@ export default function DigitalPassPage() {
               </div>
               <div className="mt-5 grid gap-3 rounded-xl border border-slate-700 bg-black/20 p-4 text-sm">
                 <div className="flex items-center gap-2 text-slate-300"><Ticket className="h-4 w-4 text-cyan-300" /> {pass.category || "General"} · {pass.public_id}</div>
+                {pass.payment_reference ? (
+                  <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3 text-xs">
+                    <p className="font-semibold text-emerald-300">Payment verified · INR {((Number(pass.payment_amount_paise || 0)) / 100).toFixed(2)}</p>
+                    <p className="mt-1 break-all font-mono text-slate-300">Reference: {pass.payment_reference}</p>
+                    {pass.payment_utr ? <p className="mt-1 break-all text-slate-400">UTR: {pass.payment_utr}</p> : null}
+                  </div>
+                ) : null}
                 {pass.venue && <div className="flex items-center gap-2 text-slate-300"><MapPin className="h-4 w-4 text-cyan-300" /> {pass.venue}</div>}
                 {pass.starts_at && <div className="flex items-center gap-2 text-slate-300"><Calendar className="h-4 w-4 text-cyan-300" /> Starts: {new Date(pass.starts_at).toLocaleString()}</div>}
                 {pass.ends_at && <div className="flex items-center gap-2 text-slate-300"><Calendar className="h-4 w-4 text-cyan-300" /> Ends: {new Date(pass.ends_at).toLocaleString()}</div>}

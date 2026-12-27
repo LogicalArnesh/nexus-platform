@@ -35,6 +35,9 @@ export async function GET(
       startsAt: pass.starts_at ? String(pass.starts_at) : undefined,
       endsAt: pass.ends_at ? String(pass.ends_at) : undefined,
       category: String(pass.category || "General"),
+      paymentAmount: pass.payment_amount_paise != null ? (Number(pass.payment_amount_paise) / 100).toFixed(2) : undefined,
+      paymentReference: pass.payment_reference ? String(pass.payment_reference) : undefined,
+      paymentUtr: pass.payment_utr ? String(pass.payment_utr) : undefined,
     });
 
     const filename = `NEXUS-PASS-${String(pass.public_id || "EVENT")}.pdf`;

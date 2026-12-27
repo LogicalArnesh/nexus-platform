@@ -15,6 +15,9 @@ export type PassPdfInput = {
   startsAt?: string;
   endsAt?: string;
   category?: string;
+  paymentAmount?: string;
+  paymentReference?: string;
+  paymentUtr?: string;
 };
 
 function clean(value?: string | null, fallback = "Not provided") {
@@ -69,6 +72,15 @@ export async function generatePassPdf(input: PassPdfInput): Promise<Uint8Array> 
     page.drawText(label, { x, y, size: labelSize, font: bold, color: muted });
     page.drawText(value, { x, y: y - 17, size: valueSize, font: regular, color: ink, maxWidth: 230 });
     page.drawLine({ start: { x, y: y - 25 }, end: { x: x + 218, y: y - 25 }, thickness: 0.6, color: rgb(0.88, 0.9, 0.94) });
+  }
+
+  if (input.paymentReference) {
+    page.drawText(`PAYMENT VERIFIED · INR ${clean(input.paymentAmount, "0.00")}`, {
+      x: 52, y: 252, size: 8, font: bold, color: rgb(0.08, 0.48, 0.34), maxWidth: 508,
+    });
+    page.drawText(`PAYMENT REF: ${clean(input.paymentReference)} · UTR: ${clean(input.paymentUtr)}`, {
+      x: 52, y: 237, size: 7, font: regular, color: muted, maxWidth: 508,
+    });
   }
 
   page.drawRectangle({ x: 52, y: 82, width: 508, height: 142, color: pale, borderColor: rgb(0.87, 0.88, 0.95), borderWidth: 1 });

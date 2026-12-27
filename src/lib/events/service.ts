@@ -3,8 +3,13 @@ import {
   sendEmail,
   registrationConfirmationHtml,
   passDeliveryHtml,
+  paidRegistrationPendingHtml,
+  paidRegistrationVerifiedHtml,
+  paidRegistrationRejectedHtml,
 } from "@/lib/email";
 import { createHash, randomBytes } from "crypto";
+import QRCode from "qrcode";
+import { encryptSecret, decryptSecret } from "@/lib/auth/secrets";
 
 function token() {
   return randomBytes(32).toString("base64url");
@@ -29,6 +34,8 @@ async function ensureEventColumns() {
     // Existing Turso databases are not changed by CREATE TABLE IF NOT EXISTS.
     // Keep this compatibility migration exhaustive for columns used by event APIs.
     ["org_id", "ALTER TABLE events ADD COLUMN org_id TEXT"],
+    ["payment_vpa", "ALTER TABLE events ADD COLUMN payment_vpa TEXT"],
+    ["payment_payee_name", "ALTER TABLE events ADD COLUMN payment_payee_name TEXT"],
     ["description", "ALTER TABLE events ADD COLUMN description TEXT"],
     ["venue", "ALTER TABLE events ADD COLUMN venue TEXT"],
     ["mode", "ALTER TABLE events ADD COLUMN mode TEXT NOT NULL DEFAULT 'offline'"],
@@ -89,13 +96,42 @@ function appBaseUrl() {
 async function ready() {
   await ensureSchema();
   if (!eventSchemaPromise) {
-    eventSchemaPromise = ensureEventColumns().then(() => ensureAttendeeColumns()).catch((error) => {
+    eventSchemaPromise = ensureEventColumns().then(() => ensureAttendeeColumns()).then(() => ensurePaymentSchema()).catch((error) => {
       eventSchemaPromise = null;
       throw error;
     });
   }
   await eventSchemaPromise;
   return getDb();
+}
+
+async function ensurePaymentSchema() {
+  const db = getDb();
+  await db.execute(`CREATE TABLE IF NOT EXISTS event_payments (
+    id TEXT PRIMARY KEY,
+    event_id TEXT NOT NULL,
+    attendee_id TEXT NOT NULL,
+    payment_reference TEXT NOT NULL UNIQUE,
+    amount_paise INTEGER NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'INR',
+    status TEXT NOT NULL DEFAULT 'pending',
+    utr TEXT,
+    payer_vpa TEXT,
+    rejection_reason TEXT,
+    verified_by TEXT,
+    verified_at TEXT,
+    submitted_at TEXT,
+    pass_token_enc TEXT,
+    pass_email_sent INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`);
+  const info = await db.execute("PRAGMA table_info(event_payments)");
+  const columns = new Set(info.rows.map((row) => String(row.name)));
+  if (!columns.has("pass_token_enc")) await db.execute("ALTER TABLE event_payments ADD COLUMN pass_token_enc TEXT");
+  if (!columns.has("pass_email_sent")) await db.execute("ALTER TABLE event_payments ADD COLUMN pass_email_sent INTEGER NOT NULL DEFAULT 0");
+  await db.execute("CREATE INDEX IF NOT EXISTS idx_event_payments_event ON event_payments(event_id, status)");
+  await db.execute("CREATE INDEX IF NOT EXISTS idx_event_payments_attendee ON event_payments(attendee_id)");
 }
 
 export type EventRow = {
@@ -115,6 +151,8 @@ export type EventRow = {
   mode?: string;
   meeting_url?: string | null;
   cover_url?: string | null;
+  payment_vpa?: string | null;
+  payment_payee_name?: string | null;
 };
 
 export type AttendeeRow = {
@@ -131,6 +169,12 @@ export type AttendeeRow = {
   created_at: string;
   pass_public_id: string | null;
   pass_status: string | null;
+  payment_id?: string | null;
+  payment_rejection_reason?: string | null;
+  payment_status?: string | null;
+  payment_reference?: string | null;
+  payment_amount_paise?: number | null;
+  payment_utr?: string | null;
 };
 
 export async function listEvents(status?: string, createdBy?: string) {
@@ -184,6 +228,8 @@ export async function createEvent(input: {
   isPaid?: boolean;
   priceCents?: number;
   currency?: string;
+  upiVpa?: string;
+  upiPayeeName?: string;
 }) {
   const db = await ready();
   const eventId = id("evt");
@@ -194,8 +240,8 @@ export async function createEvent(input: {
   await db.execute({
     sql: `INSERT INTO events
           (id, name, description, venue, starts_at, ends_at, capacity, is_paid, price_cents, currency,
-           status, created_by, mode, meeting_url, cover_url, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
+           status, created_by, mode, meeting_url, cover_url, payment_vpa, payment_payee_name, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
     args: [
       eventId,
       input.name.trim(),
@@ -212,6 +258,8 @@ export async function createEvent(input: {
       input.mode || "offline",
       input.meetingUrl || null,
       input.coverUrl || null,
+      input.upiVpa?.trim().toLowerCase() || null,
+      input.upiPayeeName?.trim() || null,
     ],
   });
   return getEvent(eventId);
@@ -247,9 +295,13 @@ export async function countPasses(eventId: string) {
 export async function listAttendees(eventId: string): Promise<AttendeeRow[]> {
   const db = await ready();
   const r = await db.execute({
-    sql: `SELECT a.*, p.public_id AS pass_public_id, p.status AS pass_status
+    sql: `SELECT a.*, p.public_id AS pass_public_id, p.status AS pass_status,
+                   ep.id AS payment_id, ep.status AS payment_status, ep.payment_reference,
+                   ep.amount_paise AS payment_amount_paise, ep.utr AS payment_utr,
+                   ep.rejection_reason AS payment_rejection_reason
           FROM attendees a
           LEFT JOIN passes p ON p.attendee_id = a.id
+          LEFT JOIN event_payments ep ON ep.attendee_id = a.id
           WHERE a.event_id = ?
           ORDER BY a.created_at DESC`,
     args: [eventId],
@@ -393,6 +445,360 @@ export async function registerForEvent(input: {
   };
 }
 
+
+type PaidRegistrationInput = {
+  eventId: string;
+  fullName: string;
+  email: string;
+  phone?: string;
+  organization?: string;
+  designation?: string;
+  city?: string;
+  notes?: string;
+  category?: string;
+};
+
+function makePaymentReference() {
+  // 128 bits of randomness; also used as the UPI transaction reference.
+  return `NX${randomBytes(16).toString("hex").toUpperCase()}`;
+}
+
+function makeUpiUri(input: { vpa: string; payeeName: string; amount: number; eventName: string; reference: string }) {
+  const params = new URLSearchParams({
+    pa: input.vpa,
+    pn: input.payeeName,
+    am: (input.amount / 100).toFixed(2),
+    cu: "INR",
+    tn: `${input.eventName.slice(0, 48)} ${input.reference}`.slice(0, 80),
+    tr: input.reference,
+  });
+  return `upi://pay?${params.toString()}`;
+}
+
+/** Creates a pending registration and a reference-bound, fixed-amount UPI QR. */
+export async function createPaidRegistration(input: PaidRegistrationInput) {
+  const db = await ready();
+  const event = await getEvent(input.eventId);
+  if (!event) return { ok: false as const, error: "Event not found" };
+  if (event.status !== "published") return { ok: false as const, error: "Registration is closed for this event" };
+  if (!event.is_paid) return { ok: false as const, error: "This is a free event. Use the standard registration flow." };
+
+  const amount = Number(event.price_cents || 0);
+  const vpa = String(event.payment_vpa || "").trim().toLowerCase();
+  if (!Number.isSafeInteger(amount) || amount <= 0 || !/^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$/.test(vpa)) {
+    return { ok: false as const, error: "The organizer has not completed valid UPI payment settings for this event." };
+  }
+  if (String(event.currency || "INR").toUpperCase() !== "INR") {
+    return { ok: false as const, error: "Direct UPI collection is available for INR events only." };
+  }
+  const capacity = Number(event.capacity || 0);
+  if (capacity > 0 && await countAttendees(input.eventId) >= capacity) {
+    return { ok: false as const, error: "Event is full" };
+  }
+
+  const email = input.email.trim().toLowerCase();
+  const existing = await db.execute({
+    sql: "SELECT id FROM attendees WHERE event_id = ? AND email = ?",
+    args: [input.eventId, email],
+  });
+  if (existing.rows.length) return { ok: false as const, error: "This email already has a registration for the event. Contact the organizer if you need payment assistance." };
+
+  const attendeeId = id("att");
+  const paymentId = id("pay");
+  const reference = makePaymentReference();
+  const normalizedName = input.fullName.trim();
+  const category = input.category?.trim() || "General";
+  const payeeName = String(event.payment_payee_name || event.name).trim();
+  const upiUri = makeUpiUri({ vpa, payeeName, amount, eventName: event.name, reference });
+  const qrDataUrl = await QRCode.toDataURL(upiUri, {
+    errorCorrectionLevel: "M",
+    margin: 2,
+    width: 320,
+    color: { dark: "#07111F", light: "#FFFFFF" },
+  });
+
+  await db.batch([
+    {
+      sql: `INSERT INTO attendees
+        (id, event_id, full_name, email, phone, organization, designation, city, notes, category, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_payment', datetime('now'))`,
+      args: [
+        attendeeId, input.eventId, normalizedName, email, input.phone?.trim() || null,
+        input.organization?.trim() || null, input.designation?.trim() || null,
+        input.city?.trim() || null, input.notes?.trim() || null, category,
+      ],
+    },
+    {
+      sql: `INSERT INTO event_payments
+        (id, event_id, attendee_id, payment_reference, amount_paise, currency, status, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, 'INR', 'pending', datetime('now'), datetime('now'))`,
+      args: [paymentId, input.eventId, attendeeId, reference, amount],
+    },
+  ], "write");
+
+  let emailSent = false;
+  try {
+    const emailResult = await sendEmail({
+      to: email,
+      subject: `Payment instructions · ${event.name}`,
+      html: paidRegistrationPendingHtml({
+        attendeeName: normalizedName,
+        eventName: event.name,
+        payeeName,
+        upiVpa: vpa,
+        amount: (amount / 100).toFixed(2),
+        reference,
+        upiUri,
+        continueUrl: `${appBaseUrl()}/e/${input.eventId}?payment=${reference}`,
+      }),
+      attachments: [{
+        filename: `NEXUS-UPI-${reference}.png`,
+        content: Buffer.from(qrDataUrl.split(",")[1] || "", "base64"),
+        contentType: "image/png",
+      }],
+    });
+    emailSent = emailResult.ok;
+    if (!emailResult.ok) console.error("[event payment email]", emailResult.error);
+  } catch (error) {
+    console.error("[event payment email]", error);
+  }
+
+  return {
+    ok: true as const,
+    paymentPending: true as const,
+    paymentId,
+    reference,
+    amountPaise: amount,
+    amount: (amount / 100).toFixed(2),
+    currency: "INR",
+    payeeName,
+    upiVpa: vpa,
+    upiUri,
+    qrDataUrl,
+    emailSent,
+    attendee: {
+      fullName: normalizedName,
+      email,
+      phone: input.phone || null,
+      organization: input.organization || null,
+      designation: input.designation || null,
+      city: input.city || null,
+      category,
+    },
+  };
+}
+
+/** Records the payer's UTR for organizer review. It never marks a transfer as paid. */
+export async function submitPaymentUtr(input: {
+  eventId: string;
+  reference: string;
+  utr: string;
+  payerVpa?: string;
+}) {
+  const db = await ready();
+  const utr = input.utr.trim().replace(/\s+/g, "");
+  if (!/^[A-Za-z0-9/-]{6,40}$/.test(utr)) {
+    return { ok: false as const, error: "Enter a valid UPI transaction reference / UTR (6–40 letters or numbers)." };
+  }
+  const paymentResult = await db.execute({
+    sql: "SELECT id, status FROM event_payments WHERE event_id = ? AND payment_reference = ?",
+    args: [input.eventId, input.reference],
+  });
+  const payment = paymentResult.rows[0] as unknown as { id: string; status: string } | undefined;
+  if (!payment) return { ok: false as const, error: "Payment reference not found." };
+  if (payment.status === "paid") return { ok: true as const, status: "paid" };
+  if (payment.status === "submitted") return { ok: true as const, status: "submitted" };
+
+  await db.execute({
+    sql: `UPDATE event_payments
+          SET utr = ?, payer_vpa = ?, status = 'submitted', submitted_at = datetime('now'),
+              rejection_reason = NULL, updated_at = datetime('now')
+          WHERE id = ? AND status IN ('pending', 'rejected')`,
+    args: [utr, input.payerVpa?.trim().toLowerCase() || null, payment.id],
+  });
+  return { ok: true as const, status: "submitted" };
+}
+
+export async function getPublicPaymentStatus(eventId: string, reference: string, includeQr = false) {
+  const db = await ready();
+  const result = await db.execute({
+    sql: `SELECT ep.status, ep.payment_reference, ep.amount_paise, ep.currency,
+                 ep.utr, ep.rejection_reason, ep.submitted_at, ep.verified_at,
+                 ep.pass_token_enc, ep.pass_email_sent,
+                 p.public_id, e.name AS event_name, e.payment_vpa, e.payment_payee_name
+          FROM event_payments ep
+          LEFT JOIN passes p ON p.attendee_id = ep.attendee_id
+          JOIN events e ON e.id = ep.event_id
+          WHERE ep.event_id = ? AND ep.payment_reference = ?`,
+    args: [eventId, reference],
+  });
+  const row = result.rows[0] as unknown as Record<string, unknown> | undefined;
+  if (!row) return null;
+  const status = String(row.status);
+  const referenceValue = String(row.payment_reference);
+  const amountPaise = Number(row.amount_paise);
+  const upiVpa = String(row.payment_vpa || "");
+  const payeeName = String(row.payment_payee_name || row.event_name || "Event organizer");
+  const upiUri = status === "paid" ? null : makeUpiUri({
+    vpa: upiVpa,
+    payeeName,
+    amount: amountPaise,
+    eventName: String(row.event_name || "Event"),
+    reference: referenceValue,
+  });
+  const qrDataUrl = upiUri && includeQr ? await QRCode.toDataURL(upiUri, {
+    errorCorrectionLevel: "M", margin: 2, width: 320,
+    color: { dark: "#07111F", light: "#FFFFFF" },
+  }) : null;
+  let passUrl: string | null = null;
+  let passDownloadUrl: string | null = null;
+  if (status === "paid" && row.pass_token_enc) {
+    try {
+      const passToken = decryptSecret(String(row.pass_token_enc));
+      passUrl = `${appBaseUrl()}/v/${passToken}`;
+      passDownloadUrl = `${appBaseUrl()}/api/passes/${passToken}/download`;
+    } catch (error) {
+      console.error("[payment status pass-token decrypt]", error);
+    }
+  }
+  return {
+    status,
+    reference: referenceValue,
+    amountPaise,
+    amount: (amountPaise / 100).toFixed(2),
+    currency: String(row.currency || "INR"),
+    payeeName,
+    upiVpa,
+    upiUri,
+    qrDataUrl,
+    utr: row.utr ? String(row.utr) : null,
+    rejectionReason: row.rejection_reason ? String(row.rejection_reason) : null,
+    submittedAt: row.submitted_at ? String(row.submitted_at) : null,
+    verifiedAt: row.verified_at ? String(row.verified_at) : null,
+    passPublicId: row.public_id ? String(row.public_id) : null,
+    passUrl,
+    passDownloadUrl,
+    emailSent: status === "paid" ? Number(row.pass_email_sent || 0) === 1 : true,
+  };
+}
+
+/** Only an organizer verifies the UTR against their own bank/UPI transaction history. */
+export async function reviewPaidPayment(input: {
+  eventId: string;
+  paymentId: string;
+  action: "approve" | "reject";
+  reviewerId: string;
+  reason?: string;
+}) {
+  const db = await ready();
+  const result = await db.execute({
+    sql: `SELECT ep.*, a.full_name, a.email, a.phone, a.organization, a.designation, a.city,
+                 a.category, e.name AS event_name, e.venue, e.starts_at, e.ends_at
+          FROM event_payments ep
+          JOIN attendees a ON a.id = ep.attendee_id
+          JOIN events e ON e.id = ep.event_id
+          WHERE ep.event_id = ? AND ep.id = ?`,
+    args: [input.eventId, input.paymentId],
+  });
+  const row = result.rows[0] as unknown as Record<string, unknown> | undefined;
+  if (!row) return { ok: false as const, error: "Payment record not found." };
+  if (String(row.status) === "paid") return { ok: true as const, status: "paid", alreadyProcessed: true };
+  if (String(row.status) !== "submitted") return { ok: false as const, error: "The attendee has not submitted a UTR for review." };
+
+  const email = String(row.email || "");
+  const attendeeName = String(row.full_name || "Attendee");
+  const eventName = String(row.event_name || "Event");
+  const amount = (Number(row.amount_paise) / 100).toFixed(2);
+  const reference = String(row.payment_reference);
+  const utr = String(row.utr || "");
+
+  if (input.action === "reject") {
+    const reason = input.reason?.trim().slice(0, 240) || "The transaction could not be matched to the event payment.";
+    await db.execute({
+      sql: `UPDATE event_payments SET status = 'rejected', rejection_reason = ?, verified_by = ?,
+            verified_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND status = 'submitted'`,
+      args: [reason, input.reviewerId, input.paymentId],
+    });
+    if (email) {
+      await sendEmail({
+        to: email,
+        subject: `Payment needs attention · ${eventName}`,
+        html: paidRegistrationRejectedHtml({ attendeeName, eventName, reference, reason }),
+      });
+    }
+    return { ok: true as const, status: "rejected" };
+  }
+
+  const passToken = token();
+  const passId = id("pass");
+  const publicId = pubId();
+  await db.batch([
+    {
+      sql: `UPDATE event_payments SET status = 'paid', verified_by = ?, verified_at = datetime('now'),
+            pass_token_enc = ?, updated_at = datetime('now') WHERE id = ? AND status = 'submitted'`,
+      args: [input.reviewerId, encryptSecret(passToken), input.paymentId],
+    },
+    {
+      sql: "UPDATE attendees SET status = 'registered' WHERE id = ?",
+      args: [String(row.attendee_id)],
+    },
+    {
+      sql: `INSERT INTO passes (id, event_id, attendee_id, public_id, token_hash, category, status)
+            VALUES (?, ?, ?, ?, ?, ?, 'active')`,
+      args: [passId, input.eventId, String(row.attendee_id), publicId, hash(passToken), String(row.category || "General")],
+    },
+  ], "write");
+
+  const passUrl = `${appBaseUrl()}/v/${passToken}`;
+  const passPdf = await (await import("./pass-pdf")).generatePassPdf({
+    token: passToken,
+    publicId,
+    attendeeName,
+    attendeeEmail: email,
+    attendeePhone: row.phone ? String(row.phone) : undefined,
+    organization: row.organization ? String(row.organization) : undefined,
+    designation: row.designation ? String(row.designation) : undefined,
+    city: row.city ? String(row.city) : undefined,
+    eventName,
+    venue: row.venue ? String(row.venue) : undefined,
+    startsAt: row.starts_at ? String(row.starts_at) : undefined,
+    endsAt: row.ends_at ? String(row.ends_at) : undefined,
+    category: row.category ? String(row.category) : "General",
+    paymentAmount: amount,
+    paymentReference: reference,
+    paymentUtr: utr,
+  });
+
+  let emailSent = false;
+  if (email) {
+    const emailResult = await sendEmail({
+      to: email,
+      subject: `Payment confirmed · Your pass for ${eventName}`,
+      html: paidRegistrationVerifiedHtml({
+        attendeeName,
+        eventName,
+        amount,
+        reference,
+        utr,
+        passUrl,
+      }),
+      attachments: [{
+        filename: `NEXUS-PASS-${publicId}.pdf`,
+        content: Buffer.from(passPdf),
+        contentType: "application/pdf",
+      }],
+    });
+    emailSent = emailResult.ok;
+    if (!emailResult.ok) console.error("[event paid confirmation email]", emailResult.error);
+  }
+  await db.execute({
+    sql: "UPDATE event_payments SET pass_email_sent = ?, updated_at = datetime('now') WHERE id = ?",
+    args: [emailSent ? 1 : 0, input.paymentId],
+  });
+
+  return { ok: true as const, status: "paid", publicId, emailSent };
+}
+
 export { verifyPassToken } from "./verify-pass";
 
 export async function getPassByToken(rawToken: string) {
@@ -400,11 +806,13 @@ export async function getPassByToken(rawToken: string) {
   const r = await db.execute({
     sql: `SELECT p.public_id, p.category, p.status, p.scanned_at, p.entry_at, p.exit_at, p.created_at AS pass_created_at,
                  a.full_name, a.email, a.phone, a.organization, a.designation, a.city,
+                 ep.amount_paise AS payment_amount_paise, ep.payment_reference, ep.utr AS payment_utr,
                  e.id AS event_id, e.name AS event_name, e.description AS event_description,
                  e.venue, e.mode, e.meeting_url, e.starts_at, e.ends_at
           FROM passes p
           JOIN attendees a ON a.id = p.attendee_id
           JOIN events e ON e.id = p.event_id
+          LEFT JOIN event_payments ep ON ep.attendee_id = a.id AND ep.status = 'paid'
           WHERE p.token_hash = ?`,
     args: [hash(rawToken)],
   });
