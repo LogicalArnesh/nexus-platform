@@ -13,6 +13,10 @@ NEXUS is a modular AI and operations platform built with Next.js. It brings toge
 
 ---
 
+## Accounts, roles and member access
+
+NEXUS has one platform-owner identity configured by `ADMIN_EMAIL` (production: `meet.arnesh@gmail.com`, displayed as Arnesh Barik). All other accounts receive the Member role and Free usage allowance. Members can use the AI workspace, personal mini-apps, API-key settings and usage reports, and can browse/register for published programs. Program creation, payment reconciliation, pass inventory and gate operations are owner-only and are enforced on the server. Email notifications and signed-in event registrations use the address saved to the NEXUS account. See [Account Roles and Usage](docs/access-and-accounts.md).
+
 ## Product overview
 
 | Area | What it provides |
@@ -22,7 +26,8 @@ NEXUS is a modular AI and operations platform built with Next.js. It brings toge
 | **API Key Vault** | Provider credential validation, encrypted-at-rest storage and last-used information |
 | **13 mini-app workspaces** | Focused tools for operations, research, design, workflows, documents, analytics and development |
 | **NEXUS Dropbox** | Public no-login file transfers with private storage, QR links, access codes and sender controls |
-| **Events, UPI payments & digital passes** | Free/paid event setup, amount-bound UPI QR, UTR reconciliation, organizer payment review, automated status refresh, payment/pass emails, downloadable PDF tickets and entry/exit scanning ([operations guide](docs/events-and-passes.md)) |
+| **Events, UPI payments & digital passes** | Platform-owner event management, member registration, free/paid event setup, amount-bound UPI QR, UTR reconciliation, payment/pass emails, PDF tickets and entry/exit scanning ([operations guide](docs/events-and-passes.md)) |
+| **Account roles & quotas** | Account-bound emails, verified identity, platform-owner-only administration, member AI token/request limits and personal mini-app data ([account guide](docs/access-and-accounts.md)) |
 | **Existing platform foundation** | Authentication, organizations, usage and workspace persistence |
 
 ## The 13 mini-app workspaces

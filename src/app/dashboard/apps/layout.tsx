@@ -1,6 +1,6 @@
-import { requirePlatformAdmin } from "@/lib/auth/require-user";
+import { requireAuthenticatedUser } from "@/lib/auth/require-user";
 
-export default async function AdminAppsLayout({ children }: { children: React.ReactNode }) {
-  await requirePlatformAdmin();
+export default async function AppsLayout({ children }: { children: React.ReactNode }) {
+  await requireAuthenticatedUser();
   return children;
 }

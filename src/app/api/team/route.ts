@@ -4,20 +4,21 @@ import { getUserFromSessionToken, requestPasswordReset } from "@/lib/auth/servic
 import { getDb, ensureSchema } from "@/lib/db";
 import { generateId } from "@/lib/auth/crypto";
 import { ensureUsageRow } from "@/lib/usage";
+import { isPlatformAdmin } from "@/lib/auth/roles";
 
 const postSchema = z.object({
   email: z.string().email(),
   role: z.enum(["admin", "manager", "gate_staff", "member", "viewer"]),
 });
 
-function canManageTeam(role: string) {
-  return role === "platform_owner" || role === "admin";
+function canManageTeam(user: { email: string }) {
+  return isPlatformAdmin(user);
 }
 
 export async function GET(req: NextRequest) {
   const actor = await getUserFromSessionToken(req.cookies.get("nexus_session")?.value);
   if (!actor) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!canManageTeam(actor.role)) {
+  if (!canManageTeam(actor)) {
     return NextResponse.json({ error: "Only platform owners and admins can view team records." }, { status: 403 });
   }
 
@@ -37,14 +38,14 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const actor = await getUserFromSessionToken(req.cookies.get("nexus_session")?.value);
   if (!actor) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  if (!canManageTeam(actor.role)) {
+  if (!canManageTeam(actor)) {
     return NextResponse.json({ error: "Only platform owners and admins can manage team roles." }, { status: 403 });
   }
 
   const parsed = postSchema.safeParse(await req.json());
   if (!parsed.success) return NextResponse.json({ error: "Enter a valid email and team role." }, { status: 400 });
-  if (parsed.data.role === "admin" && actor.role !== "platform_owner") {
-    return NextResponse.json({ error: "Only the platform owner can assign admin access." }, { status: 403 });
+  if (parsed.data.role === "admin") {
+    return NextResponse.json({ error: "Global administrator access is reserved for the configured platform owner account." }, { status: 403 });
   }
 
   try {
@@ -76,7 +77,7 @@ export async function POST(req: NextRequest) {
     } else {
       userId = generateId("usr");
       await db.execute({
-        sql: "INSERT INTO users (id, email, full_name, role, email_verified, plan) VALUES (?, ?, ?, ?, 1, 'free')",
+        sql: "INSERT INTO users (id, email, full_name, role, email_verified, plan, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 'free', datetime('now'), datetime('now'))",
         args: [userId, email, email.split("@")[0], parsed.data.role],
       });
       await ensureUsageRow(userId, "free");

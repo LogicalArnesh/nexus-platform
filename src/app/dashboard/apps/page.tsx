@@ -5,6 +5,7 @@ import {
   ArrowUpRight, Sparkles,
 } from "lucide-react";
 import { NEXUS_MODULES } from "@/lib/nexus/modules";
+import { requireAuthenticatedUser } from "@/lib/auth/require-user";
 
 const ICONS = {
   activity: Activity,
@@ -29,7 +30,8 @@ const accentClasses: Record<string, string> = {
   blue: "border-sky-400/20 from-sky-400/10 to-sky-400/0 text-sky-300",
 };
 
-export default function AppsPage() {
+export default async function AppsPage() {
+  const user = await requireAuthenticatedUser();
   return (
     <div className="mx-auto max-w-7xl space-y-8 animate-enter">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -40,9 +42,11 @@ export default function AppsPage() {
             Specialized workspaces for operations, design, research, developers, data and team delivery — all inside your NEXUS account.
           </p>
         </div>
-        <Link href="/dashboard/control-room" className="inline-flex items-center gap-2 rounded-xl border border-emerald-400/25 bg-emerald-400/10 px-4 py-2.5 text-sm font-semibold text-emerald-200 hover:bg-emerald-400/15">
+        {user.isAdmin ? <Link href="/dashboard/control-room" className="inline-flex items-center gap-2 rounded-xl border border-emerald-400/25 bg-emerald-400/10 px-4 py-2.5 text-sm font-semibold text-emerald-200 hover:bg-emerald-400/15">
           <Activity className="h-4 w-4" /> AI Control Room <ArrowUpRight className="h-4 w-4" />
-        </Link>
+        </Link> : <Link href="/workspace/member/ai" className="inline-flex items-center gap-2 rounded-xl border border-emerald-400/25 bg-emerald-400/10 px-4 py-2.5 text-sm font-semibold text-emerald-200 hover:bg-emerald-400/15">
+          <Sparkles className="h-4 w-4" /> Open AI chat <ArrowUpRight className="h-4 w-4" />
+        </Link>}
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">

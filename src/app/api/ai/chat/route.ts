@@ -252,7 +252,10 @@ export async function POST(req: NextRequest) {
     const system = agent?.systemPrompt || "You are NEXUS. Answer clearly, accurately and briefly.";
     const full: Msg[] = [{ role: "system", content: system }, ...messages];
     const user = await getUserFromSessionToken(req.cookies.get("nexus_session")?.value);
-    userId = user?.id || null;
+    if (!user) {
+      return NextResponse.json({ error: "Sign in to use NEXUS AI. Your chat usage is tracked against your account." }, { status: 401 });
+    }
+    userId = user.id;
 
     const order = preferred && preferred !== "auto"
       ? [preferred]
@@ -279,6 +282,11 @@ export async function POST(req: NextRequest) {
         role: "assistant", configured: false, provider: "none", model: "none", requestId,
         content: "No AI provider is configured. Open Settings → API keys, verify and save a provider key, then retry. This message is not from a model.",
       });
+    }
+
+    const requestAllowance = await consumeUsage(user.id, "ai_requests", 1, user.role);
+    if (!requestAllowance.ok) {
+      return NextResponse.json({ error: requestAllowance.error, quotaExceeded: true }, { status: 429 });
     }
 
     selectedProvider = chosen.provider;
@@ -317,18 +325,24 @@ export async function POST(req: NextRequest) {
         ? "generation_api"
         : "provider_response";
 
-      if (user) {
-        // Existing platform-plan counters remain separate from provider billing telemetry.
-        await consumeUsage(user.id, "ai_requests", 1, user.role).catch(() => undefined);
-        await consumeUsage(user.id, "ai_tokens", totalTokens, user.role).catch(() => undefined);
+      const tokenAllowance = await consumeUsage(user.id, "ai_tokens", totalTokens, user.role);
+      if (!tokenAllowance.ok) {
         await recordAiRequest({
           userId: user.id, provider: enrichedResult.provider, model: enrichedResult.model, agentId: selectedAgent,
-          feature, taskLabel: feature, status: "success", httpStatus: enrichedResult.httpStatus,
+          feature, taskLabel: feature, status: "error", httpStatus: enrichedResult.httpStatus,
           latencyMs: Date.now() - startedAt, inputTokens, outputTokens, totalTokens,
-          usageSource, costUsd: providerCost, costSource,
-          providerRequestId: enrichedResult.providerRequestId, requestId,
+          usageSource, costUsd: providerCost, costSource, requestId,
+          errorMessage: "AI token quota reached before the response could be delivered.",
         });
+        return NextResponse.json({ error: tokenAllowance.error, quotaExceeded: true }, { status: 429 });
       }
+      await recordAiRequest({
+        userId: user.id, provider: enrichedResult.provider, model: enrichedResult.model, agentId: selectedAgent,
+        feature, taskLabel: feature, status: "success", httpStatus: enrichedResult.httpStatus,
+        latencyMs: Date.now() - startedAt, inputTokens, outputTokens, totalTokens,
+        usageSource, costUsd: providerCost, costSource,
+        providerRequestId: enrichedResult.providerRequestId, requestId,
+      });
 
       return NextResponse.json({
         role: "assistant", configured: true, content: enrichedResult.content,

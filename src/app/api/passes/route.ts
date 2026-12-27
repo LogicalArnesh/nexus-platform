@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUserFromSessionToken } from "@/lib/auth/service";
-import { getDb } from "@/lib/db";
-import { ensureSchema } from "@/lib/db";
+import { isPlatformAdmin } from "@/lib/auth/roles";
+import { getDb, ensureSchema } from "@/lib/db";
 import { listEvents } from "@/lib/events/service";
 
 export const dynamic = "force-dynamic";
@@ -9,10 +9,11 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   const user = await getUserFromSessionToken(req.cookies.get("nexus_session")?.value);
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!isPlatformAdmin(user)) return NextResponse.json({ error: "Pass inventory is restricted to the platform administrator." }, { status: 403 });
 
   try {
-    // The event service also runs compatibility migrations for older Turso schemas.
-    await listEvents(undefined, user.id);
+    // Runs compatibility migrations for old event, attendee and pass databases.
+    await listEvents();
     await ensureSchema();
     const db = getDb();
     const rows = await db.execute({
@@ -24,19 +25,16 @@ export async function GET(req: NextRequest) {
             FROM passes p
             JOIN attendees a ON a.id = p.attendee_id
             JOIN events e ON e.id = p.event_id
-            WHERE e.created_by = ? OR e.created_by IS NULL
             ORDER BY p.created_at DESC
-            LIMIT 250`,
-      args: [user.id],
+            LIMIT 500`,
+      args: [],
     });
-    return NextResponse.json({ passes: rows.rows }, {
-      headers: { "Cache-Control": "no-store, private" },
-    });
-  } catch (e) {
-    console.error("[passes GET]", e);
+    return NextResponse.json({ passes: rows.rows }, { headers: { "Cache-Control": "no-store, private" } });
+  } catch (error) {
+    console.error("[passes GET]", error);
     return NextResponse.json({
       passes: [],
-      error: e instanceof Error ? e.message : "Failed to load passes",
+      error: error instanceof Error ? error.message : "Failed to load passes",
     }, { status: 500 });
   }
 }

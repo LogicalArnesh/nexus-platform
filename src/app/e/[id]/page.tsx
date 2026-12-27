@@ -34,6 +34,7 @@ export default function PublicEventPage() {
     publicId?: string;
     attendee?: { fullName?: string; email?: string; phone?: string | null; organization?: string | null; designation?: string | null; city?: string | null };
     message?: string;
+    emailDelivery?: { confirmationSent: boolean; passSent: boolean };
   } | null>(null);
   const [payment, setPayment] = useState<{ paymentId: string; reference: string; amount: string; currency: string; payeeName: string; upiVpa: string; upiUri: string; qrDataUrl: string; emailSent: boolean; passUrl?: string | null; passDownloadUrl?: string | null } | null>(null);
   const [paymentStatus, setPaymentStatus] = useState("pending");
@@ -42,6 +43,7 @@ export default function PublicEventPage() {
   const [paymentMessage, setPaymentMessage] = useState<string | null>(null);
   const [paymentSubmitting, setPaymentSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [accountEmail, setAccountEmail] = useState("");
   const [form, setForm] = useState({
     fullName: "",
     email: "",
@@ -51,6 +53,20 @@ export default function PublicEventPage() {
     city: "",
     notes: "",
   });
+
+  useEffect(() => {
+    fetch("/api/auth/me", { cache: "no-store" })
+      .then((response) => response.json())
+      .then((data) => {
+        const email = String(data.user?.email || "").trim();
+        const name = String(data.user?.fullName || "").trim();
+        if (email) {
+          setAccountEmail(email);
+          setForm((current) => ({ ...current, email, fullName: current.fullName || name }));
+        }
+      })
+      .catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     const paymentReference = new URLSearchParams(window.location.search).get("payment");
@@ -126,6 +142,7 @@ export default function PublicEventPage() {
         passDownloadUrl: data.passDownloadUrl,
         publicId: data.publicId,
         attendee: data.attendee,
+        emailDelivery: data.emailDelivery,
         message: data.message,
       });
     } catch (err) {
@@ -316,6 +333,13 @@ export default function PublicEventPage() {
                 <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-400" />
                 <h2 className="mt-3 text-xl font-semibold">Registration confirmed</h2>
                 <p className="mt-1 text-sm text-slate-400">{done.message}</p>
+                {done.emailDelivery ? (
+                  <div className="mt-3 rounded-lg border border-slate-700 bg-black/20 p-3 text-left text-xs">
+                    <p className="font-semibold text-slate-300">Email delivery to {done.attendee?.email || "your registration address"}</p>
+                    <p className={done.emailDelivery.confirmationSent ? "mt-1 text-emerald-300" : "mt-1 text-amber-300"}>{done.emailDelivery.confirmationSent ? "Registration confirmation accepted by email provider" : "Confirmation email was not accepted — check the email configuration"}</p>
+                    <p className={done.emailDelivery.passSent ? "mt-1 text-emerald-300" : "mt-1 text-amber-300"}>{done.emailDelivery.passSent ? "PDF pass email accepted by email provider" : "PDF pass email was not accepted — use the download button below"}</p>
+                  </div>
+                ) : null}
                 {done.publicId && <p className="mt-2 font-mono text-xs text-cyan-300">Pass reference · {done.publicId}</p>}
               </div>
               {done.attendee && (
@@ -347,8 +371,9 @@ export default function PublicEventPage() {
                 <input required value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} className="w-full rounded-xl border border-slate-700 bg-[#070b14] px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500" />
               </div>
               <div>
-                <label className="block text-sm mb-1.5">Email</label>
-                <input type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="w-full rounded-xl border border-slate-700 bg-[#070b14] px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500" />
+                <label className="block text-sm mb-1.5">{accountEmail ? "NEXUS account email" : "Email"}</label>
+                <input type="email" required readOnly={Boolean(accountEmail)} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="w-full rounded-xl border border-slate-700 bg-[#070b14] px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500 read-only:cursor-not-allowed read-only:border-cyan-500/30 read-only:text-cyan-100" />
+                {accountEmail ? <p className="mt-1 text-[11px] text-cyan-200/70">Confirmations and ticket emails will be sent to your signed-in account email.</p> : <p className="mt-1 text-[11px] text-slate-500">Use an email address you can access to receive your confirmation and ticket.</p>}
               </div>
               <div>
                 <label className="block text-sm mb-1.5">Phone (optional)</label>
