@@ -6,6 +6,7 @@ import {
   paidRegistrationPendingHtml,
   paidRegistrationVerifiedHtml,
   paidRegistrationRejectedHtml,
+  eventAnnouncementHtml,
 } from "@/lib/email";
 import { createHash, randomBytes } from "crypto";
 import QRCode from "qrcode";
@@ -146,6 +147,19 @@ async function ensurePaymentSchema() {
   if (!columns.has("payment_email_sent")) await addColumnIfMissing(db, "event_payments", "payment_email_sent", "ALTER TABLE event_payments ADD COLUMN payment_email_sent INTEGER NOT NULL DEFAULT 0");
   await db.execute("CREATE INDEX IF NOT EXISTS idx_event_payments_event ON event_payments(event_id, status)");
   await db.execute("CREATE INDEX IF NOT EXISTS idx_event_payments_attendee ON event_payments(attendee_id)");
+  await db.execute(`CREATE TABLE IF NOT EXISTS event_announcements (
+    id TEXT PRIMARY KEY,
+    event_id TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    message TEXT NOT NULL,
+    recipient_count INTEGER NOT NULL DEFAULT 0,
+    sent_count INTEGER NOT NULL DEFAULT 0,
+    failed_count INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'sending',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`);
+  await db.execute("CREATE INDEX IF NOT EXISTS idx_event_announcements_event ON event_announcements(event_id, created_at)");
 }
 
 export type EventRow = {
@@ -189,6 +203,9 @@ export type AttendeeRow = {
   payment_reference?: string | null;
   payment_amount_paise?: number | null;
   payment_utr?: string | null;
+  entry_at?: string | null;
+  exit_at?: string | null;
+  scanned_at?: string | null;
 };
 
 export async function listEvents(status?: string, createdBy?: string) {
@@ -310,6 +327,7 @@ export async function listAttendees(eventId: string): Promise<AttendeeRow[]> {
   const db = await ready();
   const r = await db.execute({
     sql: `SELECT a.*, p.public_id AS pass_public_id, p.status AS pass_status,
+                   p.entry_at, p.exit_at, p.scanned_at,
                    ep.id AS payment_id, ep.status AS payment_status, ep.payment_reference,
                    ep.amount_paise AS payment_amount_paise, ep.utr AS payment_utr,
                    ep.rejection_reason AS payment_rejection_reason
@@ -904,4 +922,107 @@ export async function issuePassesForEvent(eventId: string) {
     }
   }
   return { ok: true as const, created };
+}
+
+
+export async function listEventAttendanceLogs(eventId: string) {
+  const db = await ready();
+  const result = await db.execute({
+    sql: `SELECT l.id, l.action, l.created_at, l.scanned_by, l.note,
+                 a.full_name AS attendee_name, a.email AS attendee_email,
+                 p.public_id AS pass_public_id,
+                 COALESCE(u.full_name, u.email, 'Platform administrator') AS operator_name
+          FROM attendance_logs l
+          JOIN passes p ON p.id = l.pass_id
+          JOIN attendees a ON a.id = p.attendee_id
+          LEFT JOIN users u ON u.id = l.scanned_by
+          WHERE l.event_id = ?
+          ORDER BY l.created_at DESC
+          LIMIT 300`,
+    args: [eventId],
+  });
+  return result.rows;
+}
+
+export async function sendEventAnnouncement(input: {
+  eventId: string;
+  actorId: string;
+  subject: string;
+  message: string;
+}) {
+  const db = await ready();
+  const event = await getEvent(input.eventId);
+  if (!event) return { ok: false as const, error: "Event not found." };
+
+  const recipientsResult = await db.execute({
+    sql: `SELECT DISTINCT a.id, a.full_name, a.email
+          FROM attendees a
+          WHERE a.event_id = ?
+            AND a.email IS NOT NULL
+            AND trim(a.email) <> ''
+            AND EXISTS (
+              SELECT 1 FROM passes p
+              WHERE p.attendee_id = a.id
+                AND p.event_id = a.event_id
+                AND p.status IN ('active', 'used')
+            )
+          ORDER BY a.created_at ASC`,
+    args: [input.eventId],
+  });
+  const recipients = recipientsResult.rows as unknown as Array<{ id: string; full_name: string; email: string }>;
+  if (!recipients.length) return { ok: true as const, attempted: 0, sent: 0, failed: 0, announcementId: null };
+
+  const announcementId = id("ann");
+  const created = await db.execute({
+    sql: `INSERT INTO event_announcements
+          (id, event_id, actor_id, subject, message, recipient_count, status, created_at)
+          SELECT ?, ?, ?, ?, ?, ?, 'sending', datetime('now')
+          WHERE NOT EXISTS (
+            SELECT 1 FROM event_announcements
+            WHERE event_id = ?
+              AND status IN ('sending', 'sent', 'partial')
+              AND created_at > datetime('now', '-5 minutes')
+          )`,
+    args: [announcementId, input.eventId, input.actorId, input.subject, input.message, recipients.length, input.eventId],
+  });
+  if (!created.rowsAffected) {
+    return { ok: false as const, error: "An event-wide message was sent recently. Please wait five minutes before sending another announcement." };
+  }
+
+  const subject = `${input.subject.trim()} · ${event.name}`;
+  let sent = 0;
+  let failed = 0;
+  // Send individually so attendee email addresses are never exposed to other recipients.
+  for (let i = 0; i < recipients.length; i += 5) {
+    const batch = recipients.slice(i, i + 5);
+    const results = await Promise.all(batch.map(async (recipient) => {
+      try {
+        const result = await sendEmail({
+          to: recipient.email,
+          subject,
+          html: eventAnnouncementHtml({
+            attendeeName: recipient.full_name,
+            eventName: event.name,
+            eventDate: event.starts_at || undefined,
+            venue: event.venue || undefined,
+            message: input.message,
+          }),
+        });
+        return result.ok;
+      } catch (error) {
+        console.error("[event announcement]", error);
+        return false;
+      }
+    }));
+    sent += results.filter(Boolean).length;
+    failed += results.filter((value) => !value).length;
+  }
+  await db.execute({
+    sql: `UPDATE event_announcements
+          SET recipient_count = ?, sent_count = ?, failed_count = ?,
+              status = ?, created_at = created_at
+          WHERE id = ?`,
+    args: [recipients.length, sent, failed, failed === 0 ? "sent" : sent === 0 ? "failed" : "partial", announcementId],
+  });
+  return { ok: true as const, attempted: recipients.length, sent, failed, announcementId };
 }

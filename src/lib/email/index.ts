@@ -325,3 +325,67 @@ export function loginSecurityEmailHtml(opts: {
   <tr><td style="padding:18px 28px;border-top:1px solid #d8dee4;color:#6e7781;font-size:11px;">NEXUS Account Security · Automated notification. Do not reply to this email.</td></tr>
   </table></td></tr></table></body></html>`;
 }
+
+
+export function attendanceUpdateHtml(opts: {
+  attendeeName: string;
+  eventName: string;
+  action: "entry" | "exit";
+  recordedAt: string;
+  venue?: string;
+  passReference?: string;
+}) {
+  const name = escapeEmailHtml(opts.attendeeName);
+  const event = escapeEmailHtml(opts.eventName);
+  const venue = opts.venue ? escapeEmailHtml(opts.venue) : "";
+  const reference = opts.passReference ? escapeEmailHtml(opts.passReference) : "";
+  const actionLabel = opts.action === "entry" ? "ENTRY CONFIRMED" : "EXIT RECORDED";
+  const headline = opts.action === "entry" ? "You are checked in" : "Your exit has been recorded";
+  const detail = opts.action === "entry"
+    ? "The event gate has successfully recorded your arrival. Keep your pass available for event staff."
+    : "The event gate has recorded your departure. This single-admission pass is now marked as used.";
+  return `<!doctype html><html><body style="margin:0;padding:28px 16px;background:#07111f;font-family:Arial,Helvetica,sans-serif;color:#e6edf7;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#0e1a2c;border:1px solid #263a56;border-radius:16px;overflow:hidden;">
+  <tr><td style="padding:22px 28px;background:#091322;border-bottom:1px solid #263a56;"><div style="font-size:13px;font-weight:800;letter-spacing:3px;color:#8be9f4;">NEXUS <span style="color:#6ee7b7;">EVENTS</span></div><div style="margin-top:6px;color:#91a5bd;font-size:11px;letter-spacing:1px;">ATTENDANCE CONFIRMATION</div></td></tr>
+  <tr><td style="padding:30px 28px;">
+    <div style="display:inline-block;padding:6px 10px;border:1px solid #1c7359;border-radius:999px;background:#0c2b24;color:#86efc0;font-size:10px;font-weight:700;letter-spacing:1px;">${actionLabel}</div>
+    <h1 style="margin:18px 0 10px;font-size:24px;line-height:1.3;color:#fff;">${headline}, ${name}.</h1>
+    <p style="margin:0 0 20px;font-size:13px;line-height:1.7;color:#a7b7ca;">${detail}</p>
+    <div style="padding:16px 18px;border:1px solid #2b4966;border-radius:10px;background:#07111f;">
+      <div style="font-size:10px;letter-spacing:1.5px;color:#7f97b2;">EVENT</div>
+      <p style="margin:8px 0 12px;font-size:16px;font-weight:700;color:#fff;">${event}</p>
+      <div style="font-size:12px;color:#a7b7ca;">Recorded at</div><p style="margin:4px 0 10px;font-size:13px;color:#e6edf7;">${escapeEmailHtml(opts.recordedAt)}</p>
+      ${venue ? `<div style="font-size:12px;color:#a7b7ca;">Venue</div><p style="margin:4px 0 10px;font-size:13px;color:#e6edf7;">${venue}</p>` : ""}
+      ${reference ? `<div style="font-size:12px;color:#a7b7ca;">Pass reference</div><p style="margin:4px 0 0;font-size:12px;font-family:Consolas,monospace;color:#8be9f4;">${reference}</p>` : ""}
+    </div>
+  </td></tr>
+  <tr><td style="padding:18px 28px;border-top:1px solid #263a56;color:#70849d;font-size:10px;line-height:1.6;">NEXUS Events · Automated attendance notice<br/>This message was sent to the registered attendee email address.</td></tr>
+  </table></td></tr></table></body></html>`;
+}
+
+export function eventAnnouncementHtml(opts: {
+  attendeeName: string;
+  eventName: string;
+  eventDate?: string;
+  venue?: string;
+  message: string;
+}) {
+  const name = escapeEmailHtml(opts.attendeeName);
+  const event = escapeEmailHtml(opts.eventName);
+  const date = opts.eventDate ? escapeEmailHtml(opts.eventDate) : "";
+  const venue = opts.venue ? escapeEmailHtml(opts.venue) : "";
+  const message = escapeEmailHtml(opts.message);
+  return `<!doctype html><html><body style="margin:0;padding:28px 16px;background:#07111f;font-family:Arial,Helvetica,sans-serif;color:#e6edf7;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:#0e1a2c;border:1px solid #263a56;border-radius:16px;overflow:hidden;">
+  <tr><td style="padding:22px 28px;background:#091322;border-bottom:1px solid #263a56;"><div style="font-size:13px;font-weight:800;letter-spacing:3px;color:#8be9f4;">NEXUS <span style="color:#6ee7b7;">EVENTS</span></div><div style="margin-top:6px;color:#91a5bd;font-size:11px;letter-spacing:1px;">OFFICIAL EVENT UPDATE</div></td></tr>
+  <tr><td style="padding:30px 28px;">
+    <p style="margin:0 0 8px;color:#a7b7ca;font-size:13px;">Hello ${name},</p>
+    <h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;color:#fff;">An update about ${event}</h1>
+    <div style="padding:18px;border:1px solid #2b4966;border-radius:10px;background:#07111f;font-size:14px;line-height:1.8;color:#e6edf7;white-space:pre-wrap;overflow-wrap:anywhere;">${message}</div>
+    ${date || venue ? `<div style="margin-top:18px;padding:14px 16px;border-radius:10px;background:#102238;border:1px solid #2b4966;"><div style="font-size:10px;letter-spacing:1.4px;color:#7f97b2;">EVENT DETAILS</div>${date ? `<p style="margin:8px 0 4px;font-size:12px;color:#e6edf7;">${date}</p>` : ""}${venue ? `<p style="margin:4px 0;font-size:12px;color:#e6edf7;">${venue}</p>` : ""}</div>` : ""}
+  </td></tr>
+  <tr><td style="padding:18px 28px;border-top:1px solid #263a56;color:#70849d;font-size:10px;line-height:1.6;">NEXUS Events · Sent individually to registered attendees<br/>This is an event-service email, not a mailing-list reply.</td></tr>
+  </table></td></tr></table></body></html>`;
+}
