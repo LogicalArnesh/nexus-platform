@@ -3,18 +3,21 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { ArrowLeft, Loader2, Users, Ticket, Globe, ScanLine, PauseCircle, ClipboardList, Clock, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Loader2, Users, Ticket, Globe, ScanLine, PauseCircle, ClipboardList, Clock, ShieldCheck, Send, Activity, Mail, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 export default function EventManagePage() {
   const params = useParams();
   const id = params.id as string;
   const slug = params.slug as string;
-  const [data, setData] = useState<{ event: Record<string, unknown>; attendees: Record<string, unknown>[]; stats: { attendees: number; passes: number } } | null>(null);
+  const [data, setData] = useState<{ event: Record<string, unknown>; attendees: Record<string, unknown>[]; attendanceLogs: Record<string, unknown>[]; stats: { attendees: number; passes: number; inside?: number; checkIns?: number; checkOuts?: number } } | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [reviewing, setReviewing] = useState<string | null>(null);
+  const [announcementSubject, setAnnouncementSubject] = useState("");
+  const [announcementMessage, setAnnouncementMessage] = useState("");
+  const [sendingAnnouncement, setSendingAnnouncement] = useState(false);
 
   async function load(silent = false) {
     if (!silent) setLoading(true);
@@ -65,6 +68,23 @@ export default function EventManagePage() {
     } finally { setReviewing(null); }
   }
 
+  async function sendAnnouncement(e: React.FormEvent) {
+    e.preventDefault();
+    if (!announcementSubject.trim() || !announcementMessage.trim()) return;
+    setSendingAnnouncement(true); setMsg(null);
+    try {
+      const response = await fetch(`/api/events/${id}/announcement`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subject: announcementSubject.trim(), message: announcementMessage.trim() }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not send the attendee update.");
+      setMsg(`Announcement complete: ${result.sent} sent, ${result.failed} failed, ${result.attempted} recipients attempted.`);
+      setAnnouncementSubject(""); setAnnouncementMessage("");
+    } catch (error) { setMsg(error instanceof Error ? error.message : "Could not send the attendee update."); }
+    finally { setSendingAnnouncement(false); }
+  }
+
   async function issuePasses() {
     setBusy(true); setMsg(null);
     try {
@@ -104,11 +124,32 @@ export default function EventManagePage() {
         </div>
       </div>
       {msg && <p className="text-sm rounded-xl border border-slate-800 bg-slate-900/50 px-4 py-3">{msg}</p>}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/40 p-5"><Users className="h-5 w-5 text-violet-400 mb-2" /><p className="text-2xl font-bold">{data.stats.attendees}</p><p className="text-sm text-slate-400">Registrations (including payment pending)</p></div>
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/40 p-5"><Ticket className="h-5 w-5 text-violet-400 mb-2" /><p className="text-2xl font-bold">{data.stats.passes}</p><p className="text-sm text-slate-400">Active passes issued</p></div>
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/40 p-5"><Clock className="h-5 w-5 text-amber-300 mb-2" /><p className="text-2xl font-bold">{data.attendees.filter((a) => a.payment_status === "submitted").length}</p><p className="text-sm text-slate-400">Payments awaiting review</p></div>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        {[
+          { label: "Registrations", value: data.stats.attendees },
+          { label: "Passes issued", value: data.stats.passes },
+          { label: "Currently inside", value: data.stats.inside ?? 0 },
+          { label: "Recorded entries", value: data.stats.checkIns ?? 0 },
+          { label: "Recorded exits", value: data.stats.checkOuts ?? 0 },
+        ].map((item) => <div key={item.label} className="rounded-2xl border border-slate-800 bg-slate-900/40 p-4"><p className="text-[11px] uppercase tracking-wider text-slate-500">{item.label}</p><p className="mt-2 text-2xl font-bold tabular-nums">{item.value}</p></div>)}
       </div>
+      <section className="rounded-2xl border border-cyan-400/20 bg-gradient-to-br from-cyan-400/[.07] to-emerald-400/[.04] p-4 sm:p-5">
+        <div className="flex items-start gap-3"><div className="rounded-xl border border-cyan-300/20 bg-cyan-300/10 p-2"><Mail className="h-5 w-5 text-cyan-200" /></div><div><h2 className="font-semibold">Attendee communications</h2><p className="mt-1 text-xs leading-5 text-slate-400">Send an official event update to every attendee with an issued pass. Each person receives a separate email; attendee addresses are never exposed to other recipients.</p></div></div>
+        <form onSubmit={sendAnnouncement} className="mt-4 grid gap-3">
+          <input value={announcementSubject} onChange={(e) => setAnnouncementSubject(e.target.value)} maxLength={160} required placeholder="Subject — e.g. Venue update or revised schedule" className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3 py-3 text-sm outline-none focus:border-cyan-400" />
+          <textarea value={announcementMessage} onChange={(e) => setAnnouncementMessage(e.target.value)} maxLength={3000} required rows={4} placeholder="Write the update for your attendees…" className="w-full resize-y rounded-xl border border-slate-700 bg-slate-950/70 px-3 py-3 text-sm leading-6 outline-none focus:border-cyan-400" />
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"><p className="text-[11px] text-slate-500">Maximum 3,000 characters · event-wide send cooldown: 5 minutes</p><Button type="submit" disabled={sendingAnnouncement || !announcementSubject.trim() || !announcementMessage.trim()}><Send className="mr-2 h-4 w-4" />{sendingAnnouncement ? "Sending updates…" : "Email all pass holders"}</Button></div>
+        </form>
+      </section>
+      <section className="rounded-2xl border border-slate-800 bg-slate-900/40 p-4 sm:p-5">
+        <div className="flex items-center justify-between gap-3"><div><h2 className="font-semibold">Gate activity</h2><p className="mt-1 text-xs text-slate-400">Latest entry and exit operations, operator attribution and email outcome.</p></div><a href={`/api/events/${id}/attendance.csv`} className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-cyan-400/25 px-3 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-400/10"><Download className="h-4 w-4"/> Export CSV</a></div>
+        {(data.attendanceLogs || []).length === 0 ? <p className="mt-4 text-sm text-slate-500">No gate activity has been recorded yet.</p> : <div className="mt-3 space-y-2">
+          {data.attendanceLogs.slice(0, 30).map((log) => <div key={String(log.id)} className="grid gap-1 rounded-xl border border-slate-800 bg-black/10 px-3 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+            <div className="min-w-0"><p className="truncate text-sm font-medium">{String(log.attendee_name || "Attendee")} <span className={String(log.action) === "entry" ? "text-emerald-300" : "text-cyan-300"}>· {String(log.action) === "entry" ? "Checked in" : "Checked out"}</span></p><p className="mt-1 break-all text-[11px] text-slate-500">{String(log.operator_name || "Admin")} · {String(log.pass_public_id || "")}</p></div>
+            <div className="text-left sm:text-right"><p className="text-xs text-slate-300">{new Date(String(log.created_at)).toLocaleString()}</p><p className="mt-1 text-[10px] text-slate-500">{String(log.note || "").replaceAll("_", " ")}</p></div>
+          </div>)}
+        </div>}
+      </section>
       <div className="rounded-2xl border border-slate-800 bg-slate-900/40 p-5">
         <h2 className="font-semibold mb-3">Attendees</h2>
         {data.attendees.length === 0 ? (
@@ -121,6 +162,10 @@ export default function EventManagePage() {
                   <p className="font-semibold">{String(a.full_name)}</p>
                   <p className="mt-1 break-all text-xs text-slate-400">{String(a.email || "No email")}{a.phone ? ` · ${String(a.phone)}` : ""}</p>
                   <p className="mt-1 text-xs text-slate-400">{[a.designation, a.organization, a.city, a.category].filter(Boolean).map(String).join(" · ") || "No additional registration details"}</p>
+                  <div className="mt-2 flex flex-wrap gap-2 text-[11px]">
+                    <span className="rounded-md border border-slate-700 px-2 py-1 text-slate-300">{a.entry_at ? "Entry: " + new Date(String(a.entry_at)).toLocaleString() : "Not checked in"}</span>
+                    {a.exit_at ? <span className="rounded-md border border-slate-700 px-2 py-1 text-slate-300">Exit: {new Date(String(a.exit_at)).toLocaleString()}</span> : a.entry_at ? <span className="rounded-md border border-emerald-500/30 px-2 py-1 text-emerald-300">Currently inside</span> : null}
+                  </div>
                   {Boolean(a.notes) ? <p className="mt-1 text-xs text-slate-500">Note: {String(a.notes)}</p> : null}
                 </div>
                 <div className="rounded-lg border border-slate-800 bg-black/10 px-3 py-2 sm:min-w-44">

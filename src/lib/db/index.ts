@@ -99,6 +99,19 @@ async function migrateLegacyCoreSchema(db: Client) {
     ["created_at", "ALTER TABLE audit_logs ADD COLUMN created_at TEXT"],
   ];
   for (const [column, sql] of auditColumns) await ensureLegacyColumn(db, "audit_logs", column, sql);
+
+  const attendanceColumns: Array<[string, string]> = [
+    ["id", "ALTER TABLE attendance_logs ADD COLUMN id TEXT"],
+    ["pass_id", "ALTER TABLE attendance_logs ADD COLUMN pass_id TEXT"],
+    ["event_id", "ALTER TABLE attendance_logs ADD COLUMN event_id TEXT"],
+    ["action", "ALTER TABLE attendance_logs ADD COLUMN action TEXT"],
+    ["scanned_by", "ALTER TABLE attendance_logs ADD COLUMN scanned_by TEXT"],
+    ["note", "ALTER TABLE attendance_logs ADD COLUMN note TEXT"],
+    ["created_at", "ALTER TABLE attendance_logs ADD COLUMN created_at TEXT"],
+  ];
+  for (const [column, sql] of attendanceColumns) await ensureLegacyColumn(db, "attendance_logs", column, sql);
+  await db.execute("CREATE INDEX IF NOT EXISTS idx_attendance_event ON attendance_logs(event_id)");
+  await db.execute("UPDATE attendance_logs SET created_at = COALESCE(created_at, datetime('now'))");
   await db.execute("UPDATE users SET role = COALESCE(role, 'member'), plan = COALESCE(plan, 'free'), created_at = COALESCE(created_at, datetime('now')), updated_at = COALESCE(updated_at, datetime('now'))");
   await db.execute("UPDATE passes SET category = COALESCE(NULLIF(category, ''), 'General'), status = COALESCE(NULLIF(status, ''), 'active'), created_at = COALESCE(created_at, datetime('now'))");
   await db.execute("UPDATE usage_counters SET plan = COALESCE(plan, 'free'), period_start = COALESCE(period_start, datetime('now')), ai_tokens = COALESCE(ai_tokens, 0), ai_requests = COALESCE(ai_requests, 0), passes = COALESCE(passes, 0), emails = COALESCE(emails, 0), events = COALESCE(events, 0), storage_mb = COALESCE(storage_mb, 0)");

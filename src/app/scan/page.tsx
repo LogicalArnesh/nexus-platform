@@ -24,7 +24,7 @@ export default function ScanHubPage() {
       .then(async (r) => {
         const d = await r.json();
         if (!r.ok) throw new Error(d.error || "Failed to load events");
-        setEvents((d.events || []).filter((e: EventRow) => e.status === "published"));
+        setEvents((d.events || []) as EventRow[]);
       })
       .catch((e) => setError(e instanceof Error ? e.message : "Failed"))
       .finally(() => setLoading(false));
@@ -41,7 +41,7 @@ export default function ScanHubPage() {
             <p className="text-xs uppercase tracking-[0.2em] text-violet-400/80">Gate · Attendance</p>
             <h1 className="text-2xl font-bold mt-1">Scanner</h1>
             <p className="text-sm text-nexus-muted mt-1">
-              Choose a published program. Authorized staff record entry and exit; duplicates are rejected.
+              Choose a program. Registration can be paused while gate attendance remains active; duplicate scans are rejected.
             </p>
           </div>
         </div>
@@ -66,7 +66,7 @@ export default function ScanHubPage() {
             >
               <div className="flex justify-between gap-2">
                 <h2 className="font-semibold">{ev.name}</h2>
-                <span className="text-[10px] uppercase text-violet-300">{ev.mode || "offline"}</span>
+                <span className="text-[10px] uppercase text-violet-300">{ev.status === "published" ? "Registration open" : "Registration paused"} · {ev.mode || "offline"}</span>
               </div>
               <p className="text-xs text-nexus-muted mt-1">
                 {[ev.venue, ev.starts_at].filter(Boolean).join(" · ") || "Open gate scanner"}
