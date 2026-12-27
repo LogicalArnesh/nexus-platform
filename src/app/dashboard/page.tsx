@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Activity, ArrowUpRight, Bot, CalendarDays, CheckCircle2, Clock3,
-  Cpu, KeyRound, Ticket, Users,
+  Cpu, KeyRound, Ticket, Users, Sparkles,
 } from "lucide-react";
 import { LiveStatsBar } from "@/components/dashboard/live-stats";
 import { DbStatusPill } from "@/components/landing/db-status";
