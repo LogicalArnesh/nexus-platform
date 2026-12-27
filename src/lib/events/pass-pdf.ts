@@ -41,12 +41,12 @@ export async function generatePassPdf(input: PassPdfInput): Promise<Uint8Array> 
   page.drawRectangle({ x: 28, y: height - 142, width: width - 56, height: 114, color: ink });
   page.drawRectangle({ x: 28, y: height - 32, width: width - 56, height: 4, color: accent });
 
-  page.drawText("NEXUS", { x: 52, y: height - 66, size: 12, font: bold, color: rgb(0.49, 0.88, 0.96), characterSpacing: 3 });
+  page.drawText("NEXUS", { x: 52, y: height - 66, size: 12, font: bold, color: rgb(0.49, 0.88, 0.96) });
   page.drawText("DIGITAL ACCESS PASS", { x: 52, y: height - 98, size: 22, font: bold, color: rgb(1, 1, 1) });
   page.drawText("Present this pass at the event entrance.", { x: 52, y: height - 121, size: 9, font: regular, color: rgb(0.76, 0.81, 0.89) });
 
   page.drawText(clean(input.eventName, "Event"), { x: 52, y: height - 184, size: 20, font: bold, color: ink, maxWidth: 500 });
-  page.drawText("ATTENDEE", { x: 52, y: height - 222, size: 8, font: bold, color: muted, characterSpacing: 1.4 });
+  page.drawText("ATTENDEE", { x: 52, y: height - 222, size: 8, font: bold, color: muted });
   page.drawText(clean(input.attendeeName), { x: 52, y: height - 246, size: 16, font: bold, color: ink });
 
   const leftX = 52;
@@ -66,7 +66,7 @@ export async function generatePassPdf(input: PassPdfInput): Promise<Uint8Array> 
     ["PASS ID", clean(input.publicId), rightX, height - 486],
   ];
   for (const [label, value, x, y] of detailRows) {
-    page.drawText(label, { x, y, size: labelSize, font: bold, color: muted, characterSpacing: 1 });
+    page.drawText(label, { x, y, size: labelSize, font: bold, color: muted });
     page.drawText(value, { x, y: y - 17, size: valueSize, font: regular, color: ink, maxWidth: 230 });
     page.drawLine({ start: { x, y: y - 25 }, end: { x: x + 218, y: y - 25 }, thickness: 0.6, color: rgb(0.88, 0.9, 0.94) });
   }
@@ -75,7 +75,7 @@ export async function generatePassPdf(input: PassPdfInput): Promise<Uint8Array> 
   const qr = await QRCode.toBuffer(input.token, { type: "png", errorCorrectionLevel: "Q", width: 360, margin: 1 });
   const qrImage = await pdf.embedPng(qr);
   page.drawImage(qrImage, { x: 70, y: 97, width: 112, height: 112 });
-  page.drawText("ENTRY VERIFICATION", { x: 204, y: 190, size: 9, font: bold, color: accent, characterSpacing: 1.2 });
+  page.drawText("ENTRY VERIFICATION", { x: 204, y: 190, size: 9, font: bold, color: accent });
   page.drawText("This QR code is linked to one registered attendee.", { x: 204, y: 165, size: 9, font: regular, color: ink });
   page.drawText("Keep this pass private. Do not share its QR code.", { x: 204, y: 148, size: 9, font: regular, color: muted });
   page.drawText(`Reference: ${clean(input.publicId)}`, { x: 204, y: 126, size: 8, font: regular, color: muted });
