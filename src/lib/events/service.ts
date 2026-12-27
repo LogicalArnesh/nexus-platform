@@ -42,8 +42,9 @@ async function ensureEventColumns() {
     ["status", "ALTER TABLE events ADD COLUMN status TEXT NOT NULL DEFAULT 'draft'"],
     ["cover_url", "ALTER TABLE events ADD COLUMN cover_url TEXT"],
     ["created_by", "ALTER TABLE events ADD COLUMN created_by TEXT"],
-    ["created_at", "ALTER TABLE events ADD COLUMN created_at TEXT DEFAULT (datetime('now'))"],
-    ["updated_at", "ALTER TABLE events ADD COLUMN updated_at TEXT DEFAULT (datetime('now'))"],
+    // SQLite does not allow non-constant defaults in ALTER TABLE ADD COLUMN.
+    ["created_at", "ALTER TABLE events ADD COLUMN created_at TEXT"],
+    ["updated_at", "ALTER TABLE events ADD COLUMN updated_at TEXT"],
   ];
   for (const [column, sql] of additions) {
     if (!existing.has(column)) {
@@ -51,6 +52,7 @@ async function ensureEventColumns() {
       existing.add(column);
     }
   }
+  await db.execute("UPDATE events SET created_at = COALESCE(created_at, datetime('now')), updated_at = COALESCE(updated_at, created_at, datetime('now'))");
 }
 
 async function ensureAttendeeColumns() {
@@ -65,6 +67,7 @@ async function ensureAttendeeColumns() {
     ["phone", "ALTER TABLE attendees ADD COLUMN phone TEXT"],
     ["category", "ALTER TABLE attendees ADD COLUMN category TEXT DEFAULT 'General'"],
     ["status", "ALTER TABLE attendees ADD COLUMN status TEXT NOT NULL DEFAULT 'registered'"],
+    ["created_at", "ALTER TABLE attendees ADD COLUMN created_at TEXT"],
   ];
   for (const [column, sql] of additions) {
     if (!existing.has(column)) {
@@ -72,6 +75,7 @@ async function ensureAttendeeColumns() {
       existing.add(column);
     }
   }
+  await db.execute("UPDATE attendees SET created_at = COALESCE(created_at, datetime('now'))");
 }
 
 function appBaseUrl() {
