@@ -74,9 +74,19 @@ export default function EventManagePage() {
         ) : (
           <ul className="divide-y divide-slate-800">
             {data.attendees.map((a) => (
-              <li key={String(a.id)} className="py-3 flex justify-between text-sm gap-2">
-                <span className="font-medium">{String(a.full_name)}</span>
-                <span className="text-slate-400">{String(a.email)}</span>
+              <li key={String(a.id)} className="py-4 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-start">
+                <div className="min-w-0">
+                  <p className="font-semibold">{String(a.full_name)}</p>
+                  <p className="mt-1 break-all text-xs text-slate-400">{String(a.email || "No email")}{a.phone ? ` · ${String(a.phone)}` : ""}</p>
+                  <p className="mt-1 text-xs text-slate-400">{[a.designation, a.organization, a.city, a.category].filter(Boolean).map(String).join(" · ") || "No additional registration details"}</p>
+                  {a.notes && <p className="mt-1 text-xs text-slate-500">Note: {String(a.notes)}</p>}
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-black/10 px-3 py-2 sm:min-w-44">
+                  <p className="text-[10px] uppercase tracking-wider text-slate-500">Pass</p>
+                  <p className="mt-1 font-mono text-xs text-cyan-300">{String(a.pass_public_id || "Pending issue")}</p>
+                  <p className="mt-1 text-[11px] capitalize text-slate-400">{String(a.pass_status || "not issued")}</p>
+                  <p className="mt-1 text-[10px] text-slate-500">Registered {String(a.created_at || "")}</p>
+                </div>
               </li>
             ))}
           </ul>
