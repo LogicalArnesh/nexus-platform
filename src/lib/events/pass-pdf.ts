@@ -18,7 +18,7 @@ export type PassPdfInput = {
 };
 
 function clean(value?: string | null, fallback = "Not provided") {
-  return (value || fallback).replace(/\\s+/g, " ").trim().slice(0, 110);
+  return (value || fallback).replace(/\\s+/g, " ").normalize("NFKD").replace(/[^\\x20-\\x7E]/g, "?").trim().slice(0, 110);
 }
 
 export async function generatePassPdf(input: PassPdfInput): Promise<Uint8Array> {
@@ -81,6 +81,6 @@ export async function generatePassPdf(input: PassPdfInput): Promise<Uint8Array> 
   page.drawText(`Reference: ${clean(input.publicId)}`, { x: 204, y: 126, size: 8, font: regular, color: muted });
 
   page.drawText("NEXUS | Secure event registration", { x: 52, y: 48, size: 8, font: regular, color: muted });
-  page.drawText("VALID ONLY FOR THE EVENT SHOWN ABOVE", { x: 560, y: 48, size: 7, font: bold, color: muted, xSkew: undefined, ySkew: undefined });
+  page.drawText("VALID ONLY FOR THE EVENT SHOWN ABOVE", { x: 560, y: 48, size: 7, font: bold, color: muted });
   return pdf.save();
 }
