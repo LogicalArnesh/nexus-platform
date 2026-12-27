@@ -9,7 +9,7 @@ export async function GET(req: NextRequest) {
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
     const status = req.nextUrl.searchParams.get("status") || undefined;
-    const events = await listEvents(status || undefined);
+    const events = await listEvents(status || undefined, user.id);
     const enriched = await Promise.all(
       events.map(async (event) => ({
         ...event,
@@ -57,6 +57,20 @@ export async function POST(req: NextRequest) {
     }
 
     const data = body.data;
+    if (data.startsAt && Number.isNaN(Date.parse(data.startsAt))) {
+      return NextResponse.json({ error: "Choose a valid event start date and time." }, { status: 400 });
+    }
+    if (data.endsAt && Number.isNaN(Date.parse(data.endsAt))) {
+      return NextResponse.json({ error: "Choose a valid event end date and time." }, { status: 400 });
+    }
+    if (data.startsAt && data.endsAt && Date.parse(data.endsAt) <= Date.parse(data.startsAt)) {
+      return NextResponse.json({ error: "The event end must be after its start." }, { status: 400 });
+    }
+    if (data.isPaid && data.status === "published") {
+      return NextResponse.json({
+        error: "Paid registration cannot be published until a payment provider is connected. Save this event as a draft for now."
+      }, { status: 400 });
+    }
     const event = await createEvent({
       name: data.name,
       description: data.description,
