@@ -37,34 +37,45 @@ export default function DigitalPassPage() {
   const token = String(params.token || "");
   const [pass, setPass] = useState<PassDetails | null>(null);
   const [qr, setQr] = useState("");
+  const [qrError, setQrError] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
     let active = true;
     async function load() {
-      setLoading(true);
-      setError("");
+      setLoading(true); setError("");
       try {
-        const [response, qrData] = await Promise.all([
-          fetch(`/api/passes/lookup?token=${encodeURIComponent(token)}`, { cache: "no-store" }),
-          QRCode.toDataURL(token, { errorCorrectionLevel: "Q", width: 280, margin: 2 }),
-        ]);
+        const response = await fetch(`/api/passes/lookup?token=${encodeURIComponent(token)}`, { cache: "no-store" });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "This pass could not be found.");
-        if (active) {
-          setPass(data.pass as PassDetails);
-          setQr(qrData);
-        }
+        if (active) setPass(data.pass as PassDetails);
       } catch (reason) {
         if (active) setError(reason instanceof Error ? reason.message : "Could not load this pass.");
-      } finally {
-        if (active) setLoading(false);
-      }
+      } finally { if (active) setLoading(false); }
     }
     if (token) void load();
     else { setError("The pass link is incomplete."); setLoading(false); }
     return () => { active = false; };
+  }, [token]);
+
+  useEffect(() => {
+    let active = true;
+    async function refreshLiveQr() {
+      if (!token) return;
+      try {
+        const response = await fetch(`/api/passes/qr?token=${encodeURIComponent(token)}`, { cache: "no-store" });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "The live QR is unavailable.");
+        const image = await QRCode.toDataURL(data.payload, { errorCorrectionLevel: "H", width: 320, margin: 2 });
+        if (active) { setQr(image); setQrError(""); }
+      } catch (reason) {
+        if (active) { setQr(""); setQrError(reason instanceof Error ? reason.message : "The live QR could not refresh."); }
+      }
+    }
+    void refreshLiveQr();
+    const timer = window.setInterval(() => void refreshLiveQr(), 20000);
+    return () => { active = false; window.clearInterval(timer); };
   }, [token]);
 
   return (
@@ -83,16 +94,17 @@ export default function DigitalPassPage() {
             <div className="border-b border-slate-700 bg-gradient-to-r from-cyan-500/10 to-emerald-500/10 px-6 py-5">
               <div className="flex items-center justify-between gap-3">
                 <span className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-200"><ShieldCheck className="h-4 w-4" /> Verified pass</span>
-                <span className="rounded-full border border-slate-600 px-2.5 py-1 text-[10px] uppercase tracking-wider text-slate-300">{pass.status}</span>
+                <span className={`rounded-full border px-2.5 py-1 text-[10px] uppercase tracking-wider ${pass.status === "used" ? "border-slate-600 text-slate-300" : pass.status === "revoked" ? "border-rose-500/40 text-rose-300" : "border-emerald-400/30 text-emerald-200"}`}>{pass.status}</span>
               </div>
               <h2 className="mt-4 text-xl font-bold">{pass.event_name}</h2>
               <p className="mt-1 text-sm text-slate-400">{pass.full_name}</p>
             </div>
 
             <div className="p-6">
-              <div className="mx-auto flex w-fit items-center justify-center rounded-2xl bg-white p-3">
-                {qr && <img src={qr} alt="Your private event pass QR code" className="h-64 w-64" />}
+              <div className="mx-auto flex min-h-64 w-full max-w-xs items-center justify-center rounded-2xl bg-white p-3">
+                {qr ? <img src={qr} alt="Your short-lived live event pass QR code" className="h-64 w-64" /> : <p className="px-3 text-center text-sm text-slate-700">{pass.status === "used" ? "This pass has been used." : qrError || "Preparing live QR…"}</p>}
               </div>
+              <p className="mt-3 text-center text-[11px] leading-5 text-slate-400">Live QR refreshes automatically every 20 seconds. A saved screenshot expires shortly after its time window; show this page at the gate.</p>
               <div className="mt-5 grid gap-3 rounded-xl border border-slate-700 bg-black/20 p-4 text-sm">
                 <div className="flex items-center gap-2 text-slate-300"><Ticket className="h-4 w-4 text-cyan-300" /> {pass.category || "General"} · {pass.public_id}</div>
                 {pass.payment_reference ? (

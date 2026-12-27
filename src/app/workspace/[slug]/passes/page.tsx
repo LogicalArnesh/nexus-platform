@@ -121,6 +121,7 @@ export default function PassesPage() {
         <select value={status} onChange={(e) => setStatus(e.target.value)} className="rounded-xl border border-nexus-border bg-nexus-card/50 px-3 py-2.5 text-sm outline-none focus:border-violet-500">
           <option value="all">All statuses</option>
           <option value="active">Active</option>
+          <option value="used">Used / checked out</option>
           <option value="revoked">Revoked</option>
           <option value="expired">Expired</option>
         </select>
@@ -144,7 +145,7 @@ export default function PassesPage() {
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-xs text-cyan-300">{pass.public_id}</span>
-                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${pass.status === "revoked" ? "bg-rose-500/10 text-rose-300" : "bg-emerald-500/10 text-emerald-300"}`}>{pass.status}</span>
+                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${pass.status === "revoked" ? "bg-rose-500/10 text-rose-300" : pass.status === "used" ? "bg-slate-500/10 text-slate-300" : "bg-emerald-500/10 text-emerald-300"}`}>{pass.status}</span>
                   {pass.entry_at && <span className="rounded-full bg-violet-500/10 px-2 py-0.5 text-[10px] text-violet-300">{pass.exit_at ? "Checked out" : "Inside venue"}</span>}
                 </div>
                 <h2 className="mt-2 text-base font-semibold">{pass.attendee_name}</h2>
