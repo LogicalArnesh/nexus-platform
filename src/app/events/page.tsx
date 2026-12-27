@@ -4,7 +4,7 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import { Calendar, MapPin, Users, Loader2 } from "lucide-react";
 
-type PubEvent = { id: string; name: string; description: string | null; venue: string | null; starts_at: string | null; capacity: number; registered: number };
+type PubEvent = { id: string; name: string; description: string | null; venue: string | null; starts_at: string | null; capacity: number; attendees: number };
 
 export default function PublicEventsListPage() {
   const [events, setEvents] = useState<PubEvent[]>([]);
@@ -38,7 +38,7 @@ export default function PublicEventsListPage() {
                 <div className="mt-4 flex flex-wrap gap-3 text-xs text-slate-400">
                   {ev.venue && <span className="flex items-center gap-1"><MapPin className="h-3 w-3" /> {ev.venue}</span>}
                   {ev.starts_at && <span className="flex items-center gap-1"><Calendar className="h-3 w-3" /> {ev.starts_at}</span>}
-                  <span className="flex items-center gap-1"><Users className="h-3 w-3" /> {ev.registered}{ev.capacity ? `/${ev.capacity}` : ""}</span>
+                  <span className="flex items-center gap-1"><Users className="h-3 w-3" /> {ev.attendees}{ev.capacity ? `/${ev.capacity}` : ""}</span>
                 </div>
                 <p className="mt-4 text-sm text-violet-400 font-medium">Register →</p>
               </Link>
