@@ -81,7 +81,7 @@ export async function bootstrapAdmin() {
     args: [id, PLATFORM_ADMIN_EMAIL, passwordHash, PLATFORM_ADMIN_NAME],
   });
   await ensureUsageRow(id, "enterprise");
-  await db.execute("UPDATE usage_counters SET plan = 'enterprise' WHERE user_id = ?", [id]);
+  await db.execute({ sql: "UPDATE usage_counters SET plan = 'enterprise' WHERE user_id = ?", args: [id] });
 }
 
 export async function registerUser(input: {
@@ -113,7 +113,7 @@ export async function registerUser(input: {
     args: [id, email, passwordHash, fullName, role, plan],
   });
   await ensureUsageRow(id, plan);
-  await db.execute("UPDATE usage_counters SET plan = ? WHERE user_id = ?", [plan, id]);
+  await db.execute({ sql: "UPDATE usage_counters SET plan = ? WHERE user_id = ?", args: [plan, id] });
 
   const code = generateOtpCode();
   const otpId = generateId("otp");
