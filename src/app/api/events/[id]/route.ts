@@ -40,6 +40,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
     const parsed = updateSchema.safeParse(await req.json());
     if (!parsed.success) return NextResponse.json({ error: "Choose a valid event status." }, { status: 400 });
+    if (current.is_paid && parsed.data.status === "published") {
+      return NextResponse.json({
+        error: "This event has paid ticket pricing but no payment provider is connected yet. It cannot be published for registration."
+      }, { status: 400 });
+    }
     const event = await updateEventStatus(id, parsed.data.status);
     if (!event) return NextResponse.json({ error: "Event not found" }, { status: 404 });
     return NextResponse.json({ ok: true, event });
