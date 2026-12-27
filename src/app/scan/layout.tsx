@@ -1,6 +1,6 @@
-import { requireAuthenticatedUser } from "@/lib/auth/require-user";
+import { requirePlatformAdmin } from "@/lib/auth/require-user";
 
 export default async function ScanLayout({ children }: { children: React.ReactNode }) {
-  await requireAuthenticatedUser();
+  await requirePlatformAdmin();
   return children;
 }
