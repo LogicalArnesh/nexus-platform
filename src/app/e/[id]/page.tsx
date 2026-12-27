@@ -12,6 +12,12 @@ type Ev = {
   description?: string | null;
   venue?: string | null;
   starts_at?: string | null;
+  ends_at?: string | null;
+  meeting_url?: string | null;
+  mode?: string | null;
+  is_paid?: number;
+  price_cents?: number;
+  currency?: string;
   capacity?: number;
   status: string;
 };
@@ -120,9 +126,12 @@ export default function PublicEventPage() {
             ) : null}
             {event.starts_at ? (
               <span className="flex items-center gap-1.5">
-                <Calendar className="h-4 w-4 text-violet-400" />{event.starts_at}
+                <Calendar className="h-4 w-4 text-violet-400" />{new Date(event.starts_at).toLocaleString()}
               </span>
             ) : null}
+            {event.ends_at ? <span className="text-xs text-slate-500">Ends {new Date(event.ends_at).toLocaleString()}</span> : null}
+            {event.mode && <span className="text-xs capitalize text-slate-500">{event.mode} event</span>}
+            {event.is_paid ? <span className="text-xs text-amber-300">{event.currency || "INR"} {((event.price_cents || 0) / 100).toFixed(2)}</span> : null}
             <span className="flex items-center gap-1.5">
               <Users className="h-4 w-4 text-violet-400" />
               {stats.attendees}{event.capacity ? ` / ${event.capacity}` : ""} registered
