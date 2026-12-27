@@ -79,7 +79,7 @@ export default function EventManagePage() {
                   <p className="font-semibold">{String(a.full_name)}</p>
                   <p className="mt-1 break-all text-xs text-slate-400">{String(a.email || "No email")}{a.phone ? ` · ${String(a.phone)}` : ""}</p>
                   <p className="mt-1 text-xs text-slate-400">{[a.designation, a.organization, a.city, a.category].filter(Boolean).map(String).join(" · ") || "No additional registration details"}</p>
-                  {a.notes && <p className="mt-1 text-xs text-slate-500">Note: {String(a.notes)}</p>}
+                  {Boolean(a.notes) ? <p className="mt-1 text-xs text-slate-500">Note: {String(a.notes)}</p> : null}
                 </div>
                 <div className="rounded-lg border border-slate-800 bg-black/10 px-3 py-2 sm:min-w-44">
                   <p className="text-[10px] uppercase tracking-wider text-slate-500">Pass</p>
