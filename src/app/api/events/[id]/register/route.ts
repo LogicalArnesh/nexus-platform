@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createPaidRegistration, getEvent, registerForEvent } from "@/lib/events/service";
+import { getUserFromSessionToken } from "@/lib/auth/service";
 
 const schema = z.object({
   fullName: z.string().trim().min(2).max(120),
@@ -19,15 +20,23 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const body = schema.safeParse(await req.json());
     if (!body.success) return NextResponse.json({ error: "Invalid registration data" }, { status: 400 });
 
+    const account = await getUserFromSessionToken(req.cookies.get("nexus_session")?.value);
+    const registration = account ? {
+      ...body.data,
+      email: account.email,
+      fullName: account.fullName || body.data.fullName,
+    } : body.data;
+
     const event = await getEvent(id);
     if (!event) return NextResponse.json({ error: "Event not found" }, { status: 404 });
 
     if (event.is_paid) {
-      const result = await createPaidRegistration({ eventId: id, ...body.data });
+      const result = await createPaidRegistration({ eventId: id, ...registration });
       if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
       return NextResponse.json({
         ok: true,
         paymentPending: true,
+        accountEmailBound: Boolean(account),
         payment: {
           paymentId: result.paymentId,
           reference: result.reference,
@@ -45,18 +54,23 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       });
     }
 
-    const result = await registerForEvent({ eventId: id, ...body.data });
+    const result = await registerForEvent({ eventId: id, ...registration });
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
     return NextResponse.json({
       ok: true,
+      accountEmailBound: Boolean(account),
       passUrl: result.passUrl,
       passDownloadUrl: result.passDownloadUrl,
       publicId: result.publicId,
       attendee: result.attendee,
-      message: "Registration confirmed. Your pass is ready to view and download; a copy is also sent by email when delivery is configured.",
+      emailDelivery: {
+        confirmationSent: result.confirmationEmailSent,
+        passSent: result.passEmailSent,
+      },
+      message: "Registration confirmed. Your digital pass is ready.",
     });
-  } catch (e) {
-    console.error("[register]", e);
-    return NextResponse.json({ error: e instanceof Error ? e.message : "Registration failed" }, { status: 500 });
+  } catch (error) {
+    console.error("[register]", error);
+    return NextResponse.json({ error: error instanceof Error ? error.message : "Registration failed" }, { status: 500 });
   }
 }

@@ -41,9 +41,75 @@ export async function probeDatabase(): Promise<{
   }
 }
 
+let ensureSchemaPromise: Promise<void> | null = null;
+
+async function ensureLegacyColumn(db: Client, table: string, column: string, alterSql: string) {
+  const info = await db.execute(`PRAGMA table_info(${table})`);
+  const present = info.rows.some((row) => String(row.name) === column);
+  if (present) return;
+  try {
+    await db.execute(alterSql);
+  } catch (error) {
+    // Another serverless instance may have applied the same additive migration.
+    const refreshed = await db.execute(`PRAGMA table_info(${table})`);
+    if (!refreshed.rows.some((row) => String(row.name) === column)) throw error;
+  }
+}
+
+async function migrateLegacyCoreSchema(db: Client) {
+  const userColumns: Array<[string, string]> = [
+    ["full_name", "ALTER TABLE users ADD COLUMN full_name TEXT"],
+    ["date_of_birth", "ALTER TABLE users ADD COLUMN date_of_birth TEXT"],
+    ["password_hash", "ALTER TABLE users ADD COLUMN password_hash TEXT"],
+    ["role", "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'member'"],
+    ["email_verified", "ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0"],
+    ["plan", "ALTER TABLE users ADD COLUMN plan TEXT NOT NULL DEFAULT 'free'"],
+    ["created_at", "ALTER TABLE users ADD COLUMN created_at TEXT"],
+    ["updated_at", "ALTER TABLE users ADD COLUMN updated_at TEXT"],
+  ];
+  for (const [column, sql] of userColumns) await ensureLegacyColumn(db, "users", column, sql);
+
+  const passColumns: Array<[string, string]> = [
+    ["category", "ALTER TABLE passes ADD COLUMN category TEXT DEFAULT 'General'"],
+    ["status", "ALTER TABLE passes ADD COLUMN status TEXT NOT NULL DEFAULT 'active'"],
+    ["entry_at", "ALTER TABLE passes ADD COLUMN entry_at TEXT"],
+    ["exit_at", "ALTER TABLE passes ADD COLUMN exit_at TEXT"],
+    ["scanned_at", "ALTER TABLE passes ADD COLUMN scanned_at TEXT"],
+    ["created_at", "ALTER TABLE passes ADD COLUMN created_at TEXT"],
+  ];
+  for (const [column, sql] of passColumns) await ensureLegacyColumn(db, "passes", column, sql);
+
+  const usageColumns: Array<[string, string]> = [
+    ["plan", "ALTER TABLE usage_counters ADD COLUMN plan TEXT NOT NULL DEFAULT 'free'"],
+    ["period_start", "ALTER TABLE usage_counters ADD COLUMN period_start TEXT"],
+    ["ai_tokens", "ALTER TABLE usage_counters ADD COLUMN ai_tokens INTEGER NOT NULL DEFAULT 0"],
+    ["ai_requests", "ALTER TABLE usage_counters ADD COLUMN ai_requests INTEGER NOT NULL DEFAULT 0"],
+    ["passes", "ALTER TABLE usage_counters ADD COLUMN passes INTEGER NOT NULL DEFAULT 0"],
+    ["emails", "ALTER TABLE usage_counters ADD COLUMN emails INTEGER NOT NULL DEFAULT 0"],
+    ["events", "ALTER TABLE usage_counters ADD COLUMN events INTEGER NOT NULL DEFAULT 0"],
+    ["storage_mb", "ALTER TABLE usage_counters ADD COLUMN storage_mb INTEGER NOT NULL DEFAULT 0"],
+  ];
+  for (const [column, sql] of usageColumns) await ensureLegacyColumn(db, "usage_counters", column, sql);
+
+  const auditColumns: Array<[string, string]> = [
+    ["id", "ALTER TABLE audit_logs ADD COLUMN id TEXT"],
+    ["actor_id", "ALTER TABLE audit_logs ADD COLUMN actor_id TEXT"],
+    ["action", "ALTER TABLE audit_logs ADD COLUMN action TEXT"],
+    ["meta", "ALTER TABLE audit_logs ADD COLUMN meta TEXT"],
+    ["created_at", "ALTER TABLE audit_logs ADD COLUMN created_at TEXT"],
+  ];
+  for (const [column, sql] of auditColumns) await ensureLegacyColumn(db, "audit_logs", column, sql);
+  await db.execute("UPDATE users SET role = COALESCE(role, 'member'), plan = COALESCE(plan, 'free'), created_at = COALESCE(created_at, datetime('now')), updated_at = COALESCE(updated_at, datetime('now'))");
+  await db.execute("UPDATE passes SET category = COALESCE(NULLIF(category, ''), 'General'), status = COALESCE(NULLIF(status, ''), 'active'), created_at = COALESCE(created_at, datetime('now'))");
+  await db.execute("UPDATE usage_counters SET plan = COALESCE(plan, 'free'), period_start = COALESCE(period_start, datetime('now')), ai_tokens = COALESCE(ai_tokens, 0), ai_requests = COALESCE(ai_requests, 0), passes = COALESCE(passes, 0), emails = COALESCE(emails, 0), events = COALESCE(events, 0), storage_mb = COALESCE(storage_mb, 0)");
+  await db.execute("UPDATE audit_logs SET created_at = COALESCE(created_at, datetime('now'))");
+}
+
 export async function ensureSchema() {
-  const db = getDb();
-  await db.batch(
+  if (!ensureSchemaPromise) {
+    ensureSchemaPromise = (async () => {
+      const db = getDb();
+      await db.batch(
     [
       `CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY,
@@ -171,6 +237,24 @@ export async function ensureSchema() {
         updated_at TEXT NOT NULL DEFAULT (datetime('now')),
         UNIQUE(user_id, provider, period)
       )`,
+      `CREATE TABLE IF NOT EXISTS usage_counters (
+        user_id TEXT PRIMARY KEY,
+        plan TEXT NOT NULL DEFAULT 'free',
+        period_start TEXT NOT NULL DEFAULT (datetime('now')),
+        ai_tokens INTEGER NOT NULL DEFAULT 0,
+        ai_requests INTEGER NOT NULL DEFAULT 0,
+        passes INTEGER NOT NULL DEFAULT 0,
+        emails INTEGER NOT NULL DEFAULT 0,
+        events INTEGER NOT NULL DEFAULT 0,
+        storage_mb INTEGER NOT NULL DEFAULT 0
+      )`,
+      `CREATE TABLE IF NOT EXISTS audit_logs (
+        id TEXT PRIMARY KEY,
+        actor_id TEXT,
+        action TEXT NOT NULL,
+        meta TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
       `CREATE TABLE IF NOT EXISTS invites (
         id TEXT PRIMARY KEY,
         org_id TEXT NOT NULL,
@@ -184,4 +268,11 @@ export async function ensureSchema() {
     ],
     "write"
   );
+  await migrateLegacyCoreSchema(db);
+    })().catch((error) => {
+      ensureSchemaPromise = null;
+      throw error;
+    });
+  }
+  await ensureSchemaPromise;
 }

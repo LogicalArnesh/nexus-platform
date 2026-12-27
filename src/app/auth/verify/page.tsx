@@ -29,7 +29,7 @@ function VerifyForm() {
         setError(data.error || "Invalid or expired code");
         return;
       }
-      setInfo("Verified · redirecting…");
+      setInfo(data.welcomeEmailSent ? "Email verified. Your NEXUS welcome email has been sent to your registered address." : "Email verified. Your account is ready; email delivery could not be confirmed, so check your inbox or contact support if the welcome message does not arrive.");
       router.push("/dashboard");
       router.refresh();
     } catch {

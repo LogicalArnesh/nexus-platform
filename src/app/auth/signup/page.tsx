@@ -92,14 +92,15 @@ export default function SignupPage() {
 
           <div>
             <label className="block text-xs font-medium text-nexus-muted mb-1.5">Full name</label>
-            <input required value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Alex Rivera"
+            <input required value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Your full name"
               className="w-full rounded-xl border border-nexus-border bg-nexus-bg px-3 py-2.5 text-sm text-white outline-none focus:border-violet-500 transition-colors" />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-nexus-muted mb-1.5">Work email</label>
-            <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com"
+            <label className="block text-xs font-medium text-nexus-muted mb-1.5">Email address</label>
+            <input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value.trim())} placeholder="you@example.com"
               className="w-full rounded-xl border border-nexus-border bg-nexus-bg px-3 py-2.5 text-sm text-white outline-none focus:border-violet-500 transition-colors" />
+            <p className="mt-1.5 text-[11px] leading-5 text-nexus-muted">Use an inbox you control. Verification codes, sign-in alerts, password resets, AI usage notices and account confirmations are sent to this address.</p>
           </div>
 
           <div>

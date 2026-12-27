@@ -26,6 +26,18 @@ function id(p = "evt") {
 
 let eventSchemaPromise: Promise<void> | null = null;
 
+async function addColumnIfMissing(db: ReturnType<typeof getDb>, table: string, column: string, sql: string) {
+  const current = await db.execute(`PRAGMA table_info(${table})`);
+  if (current.rows.some((row) => String(row.name) === column)) return;
+  try {
+    await db.execute(sql);
+  } catch (error) {
+    // Multiple serverless instances may race the same additive migration.
+    const refreshed = await db.execute(`PRAGMA table_info(${table})`);
+    if (!refreshed.rows.some((row) => String(row.name) === column)) throw error;
+  }
+}
+
 async function ensureEventColumns() {
   const db = getDb();
   const result = await db.execute("PRAGMA table_info(events)");
@@ -55,7 +67,7 @@ async function ensureEventColumns() {
   ];
   for (const [column, sql] of additions) {
     if (!existing.has(column)) {
-      await db.execute(sql);
+      await addColumnIfMissing(db, "events", column, sql);
       existing.add(column);
     }
   }
@@ -78,7 +90,7 @@ async function ensureAttendeeColumns() {
   ];
   for (const [column, sql] of additions) {
     if (!existing.has(column)) {
-      await db.execute(sql);
+      await addColumnIfMissing(db, "attendees", column, sql);
       existing.add(column);
     }
   }
@@ -123,13 +135,15 @@ async function ensurePaymentSchema() {
     submitted_at TEXT,
     pass_token_enc TEXT,
     pass_email_sent INTEGER NOT NULL DEFAULT 0,
+    payment_email_sent INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`);
   const info = await db.execute("PRAGMA table_info(event_payments)");
   const columns = new Set(info.rows.map((row) => String(row.name)));
-  if (!columns.has("pass_token_enc")) await db.execute("ALTER TABLE event_payments ADD COLUMN pass_token_enc TEXT");
-  if (!columns.has("pass_email_sent")) await db.execute("ALTER TABLE event_payments ADD COLUMN pass_email_sent INTEGER NOT NULL DEFAULT 0");
+  if (!columns.has("pass_token_enc")) await addColumnIfMissing(db, "event_payments", "pass_token_enc", "ALTER TABLE event_payments ADD COLUMN pass_token_enc TEXT");
+  if (!columns.has("pass_email_sent")) await addColumnIfMissing(db, "event_payments", "pass_email_sent", "ALTER TABLE event_payments ADD COLUMN pass_email_sent INTEGER NOT NULL DEFAULT 0");
+  if (!columns.has("payment_email_sent")) await addColumnIfMissing(db, "event_payments", "payment_email_sent", "ALTER TABLE event_payments ADD COLUMN payment_email_sent INTEGER NOT NULL DEFAULT 0");
   await db.execute("CREATE INDEX IF NOT EXISTS idx_event_payments_event ON event_payments(event_id, status)");
   await db.execute("CREATE INDEX IF NOT EXISTS idx_event_payments_attendee ON event_payments(attendee_id)");
 }
@@ -367,17 +381,19 @@ export async function registerForEvent(input: {
       ],
     },
     {
-      sql: `INSERT INTO passes (id, event_id, attendee_id, public_id, token_hash, category, status)
-            VALUES (?, ?, ?, ?, ?, ?, 'active')`,
+      sql: `INSERT INTO passes (id, event_id, attendee_id, public_id, token_hash, category, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'active', datetime('now'))`,
       args: [passId, input.eventId, attendeeId, publicId, hash(passToken), category],
     },
   ], "write");
 
   const passUrl = `${appBaseUrl()}/v/${passToken}`;
   const passDownloadUrl = `${appBaseUrl()}/api/passes/${passToken}/download`;
+  let confirmationEmailSent = false;
+  let passEmailSent = false;
 
   try {
-    await sendEmail({
+    const mail = await sendEmail({
       to: email,
       subject: `Confirmed · ${event.name}`,
       html: registrationConfirmationHtml({
@@ -387,6 +403,8 @@ export async function registerForEvent(input: {
         venue: event.venue || undefined,
       }),
     });
+    confirmationEmailSent = mail.ok;
+    if (!mail.ok) console.error("[event confirmation email]", mail.error);
   } catch (error) {
     console.error("[event confirmation email]", error);
   }
@@ -394,7 +412,7 @@ export async function registerForEvent(input: {
   // A failure in the confirmation message must not prevent delivery of the
   // actual pass and PDF attachment.
   try {
-    await sendEmail({
+    const mail = await sendEmail({
       to: email,
       subject: `Your pass · ${event.name}`,
       html: passDeliveryHtml({
@@ -422,12 +440,16 @@ export async function registerForEvent(input: {
         contentType: "application/pdf",
       }],
     });
+    passEmailSent = mail.ok;
+    if (!mail.ok) console.error("[event pass email]", mail.error);
   } catch (error) {
     console.error("[event pass email]", error);
   }
 
   return {
     ok: true as const,
+    confirmationEmailSent,
+    passEmailSent,
     attendeeId,
     passId,
     publicId,
@@ -562,6 +584,10 @@ export async function createPaidRegistration(input: PaidRegistrationInput) {
   } catch (error) {
     console.error("[event payment email]", error);
   }
+  await db.execute({
+    sql: "UPDATE event_payments SET payment_email_sent = ?, updated_at = datetime('now') WHERE id = ?",
+    args: [emailSent ? 1 : 0, paymentId],
+  });
 
   return {
     ok: true as const,
@@ -624,7 +650,7 @@ export async function getPublicPaymentStatus(eventId: string, reference: string,
   const result = await db.execute({
     sql: `SELECT ep.status, ep.payment_reference, ep.amount_paise, ep.currency,
                  ep.utr, ep.rejection_reason, ep.submitted_at, ep.verified_at,
-                 ep.pass_token_enc, ep.pass_email_sent,
+                 ep.pass_token_enc, ep.pass_email_sent, ep.payment_email_sent,
                  p.public_id, e.name AS event_name, e.payment_vpa, e.payment_payee_name
           FROM event_payments ep
           LEFT JOIN passes p ON p.attendee_id = ep.attendee_id
@@ -678,7 +704,7 @@ export async function getPublicPaymentStatus(eventId: string, reference: string,
     passPublicId: row.public_id ? String(row.public_id) : null,
     passUrl,
     passDownloadUrl,
-    emailSent: status === "paid" ? Number(row.pass_email_sent || 0) === 1 : true,
+    emailSent: status === "paid" ? Number(row.pass_email_sent || 0) === 1 : Number(row.payment_email_sent || 0) === 1,
   };
 }
 
@@ -824,6 +850,9 @@ export async function issuePassesForEvent(eventId: string) {
   const attendees = await listAttendees(eventId);
   const event = await getEvent(eventId);
   if (!event) return { ok: false as const, error: "Event not found" };
+  // Paid passes are created only by the payment-verification transaction.
+  // Never let the legacy bulk-issue action grant entry to unpaid attendees.
+  if (event.is_paid) return { ok: true as const, created: 0 };
   let created = 0;
   const base = appBaseUrl();
   for (const att of attendees) {
@@ -835,7 +864,7 @@ export async function issuePassesForEvent(eventId: string) {
     const passToken = token();
     const publicId = pubId();
     await db.execute({
-      sql: `INSERT INTO passes (id, event_id, attendee_id, public_id, token_hash, category, status) VALUES (?, ?, ?, ?, ?, ?, 'active')`,
+      sql: `INSERT INTO passes (id, event_id, attendee_id, public_id, token_hash, category, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'active', datetime('now'))`,
       args: [id("pass"), eventId, att.id, publicId, hash(passToken), att.category || "General"],
     });
     created++;

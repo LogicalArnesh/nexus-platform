@@ -97,24 +97,62 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
 }
 
 export function otpEmailHtml(opts: { code: string; fullName?: string; purpose?: string }) {
-  const hi = opts.fullName ? `Hi ${opts.fullName},` : "Hi,";
-  const purpose = opts.purpose || "verify your email";
-  return `<!DOCTYPE html><html><body style="margin:0;background:#070B14;font-family:system-ui,sans-serif;color:#E2E8F0;padding:28px;">
-  <div style="max-width:480px;margin:0 auto;background:#0F1629;border-radius:14px;border:1px solid #1E2A45;overflow:hidden;">
-  <div style="height:3px;background:linear-gradient(90deg,#8B5CF6,#3B82F6,#22D3EE);"></div>
-  <div style="padding:24px 28px;">
-  <div style="text-align:center;font-weight:700;letter-spacing:0.14em;margin-bottom:14px;font-size:13px;">NEXUS</div>
-  <p style="margin:0 0 8px;font-size:14px;color:#CBD5E1;">${hi}</p>
-  <p style="margin:0 0 16px;font-size:13px;color:#94A3B8;">Code to <strong style="color:#F1F5F9;">${purpose}</strong> (10 min).</p>
-  <div style="background:#070B14;border:1px solid #2A3A5C;border-radius:10px;padding:16px;text-align:center;margin-bottom:14px;">
-  <span style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:26px;font-weight:700;letter-spacing:0.28em;color:#A78BFA;">${opts.code}</span>
-  </div>
-  <p style="margin:0;font-size:11px;color:#64748B;">If you did not request this, ignore this email.</p>
-  </div></div></body></html>`;
+  const hi = opts.fullName ? `Hello ${escapeEmailHtml(opts.fullName)},` : "Hello,";
+  const purpose = escapeEmailHtml(opts.purpose || "verify your email address");
+  const code = escapeEmailHtml(opts.code);
+  return `<!doctype html><html><body style="margin:0;padding:32px 16px;background:#07111f;font-family:Arial,Helvetica,sans-serif;color:#e6edf7;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#0e1a2c;border:1px solid #263a56;border-radius:16px;overflow:hidden;">
+    <tr><td style="padding:22px 28px;background:#091322;border-bottom:1px solid #263a56;">
+      <div style="font-size:13px;font-weight:800;letter-spacing:3px;color:#8be9f4;">NEXUS <span style="color:#6ee7b7;">AI</span></div>
+      <div style="margin-top:6px;color:#91a5bd;font-size:11px;letter-spacing:1px;">ACCOUNT SECURITY & VERIFICATION</div>
+    </td></tr>
+    <tr><td style="padding:30px 28px;">
+      <p style="margin:0 0 12px;font-size:14px;color:#d9e4f2;">${hi}</p>
+      <h1 style="margin:0 0 10px;font-size:22px;line-height:1.3;color:#fff;">Verify your email address</h1>
+      <p style="margin:0 0 24px;font-size:13px;line-height:1.7;color:#a7b7ca;">Use this one-time code to ${purpose}. This code expires in <strong style="color:#fff;">10 minutes</strong>.</p>
+      <div style="padding:20px 14px;border:1px solid #2b4966;border-radius:12px;background:#07111f;text-align:center;">
+        <div style="font-size:10px;font-weight:700;letter-spacing:2px;color:#7f97b2;">YOUR VERIFICATION CODE</div>
+        <div style="margin-top:10px;font-family:Consolas,Monaco,monospace;font-size:32px;font-weight:800;letter-spacing:9px;color:#a5f3fc;">${code}</div>
+      </div>
+      <div style="margin-top:22px;padding:14px 16px;border-left:3px solid #eabf65;background:#201d18;border-radius:7px;">
+        <p style="margin:0;font-size:12px;line-height:1.6;color:#e9d6ac;">Security notice: NEXUS support will never ask for your password, this code, or a UPI PIN. If you did not start this action, ignore this message and secure your account.</p>
+      </div>
+    </td></tr>
+    <tr><td style="padding:18px 28px;border-top:1px solid #263a56;color:#70849d;font-size:10px;line-height:1.6;">NEXUS AI · Automated account email<br/>This message was sent to the email address used for your NEXUS account.</td></tr>
+  </table></td></tr></table></body></html>`;
+}
+
+export function accountWelcomeHtml(opts: { fullName?: string; email: string; planLabel: string; dashboardUrl: string }) {
+  const name = escapeEmailHtml(opts.fullName || "there");
+  const email = escapeEmailHtml(opts.email);
+  const plan = escapeEmailHtml(opts.planLabel);
+  const dashboardUrl = escapeEmailHtml(opts.dashboardUrl);
+  return `<!doctype html><html><body style="margin:0;padding:32px 16px;background:#07111f;font-family:Arial,Helvetica,sans-serif;color:#e6edf7;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#0e1a2c;border:1px solid #263a56;border-radius:16px;overflow:hidden;">
+    <tr><td style="padding:22px 28px;background:#091322;border-bottom:1px solid #263a56;">
+      <div style="font-size:13px;font-weight:800;letter-spacing:3px;color:#8be9f4;">NEXUS <span style="color:#6ee7b7;">AI</span></div>
+      <div style="margin-top:6px;color:#91a5bd;font-size:11px;letter-spacing:1px;">YOUR ACCOUNT IS VERIFIED</div>
+    </td></tr>
+    <tr><td style="padding:30px 28px;">
+      <div style="display:inline-block;padding:6px 10px;border:1px solid #1c7359;border-radius:999px;background:#0c2b24;color:#86efc0;font-size:10px;font-weight:700;letter-spacing:1px;">EMAIL VERIFIED</div>
+      <h1 style="margin:18px 0 10px;font-size:24px;line-height:1.3;color:#fff;">Welcome to NEXUS, ${name}.</h1>
+      <p style="margin:0 0 20px;font-size:13px;line-height:1.7;color:#a7b7ca;">Your email is verified and your account is ready. Account notifications, sign-in alerts, usage summaries and account-related confirmations will be sent to this registered address.</p>
+      <div style="padding:15px 17px;border:1px solid #2b4966;border-radius:10px;background:#07111f;">
+        <div style="font-size:10px;letter-spacing:1.5px;color:#7f97b2;">ACCOUNT DETAILS</div>
+        <p style="margin:9px 0 4px;font-size:13px;color:#fff;">${email}</p>
+        <p style="margin:0;font-size:12px;color:#a7b7ca;">Plan · ${plan}</p>
+      </div>
+      <p style="text-align:center;margin:24px 0 6px;"><a href="${dashboardUrl}" style="display:inline-block;padding:12px 22px;border-radius:9px;background:linear-gradient(90deg,#0d9488,#0891b2);color:#04131a;font-size:13px;font-weight:700;text-decoration:none;">Open your NEXUS workspace</a></p>
+    </td></tr>
+    <tr><td style="padding:18px 28px;border-top:1px solid #263a56;color:#70849d;font-size:10px;line-height:1.6;">NEXUS AI · Account confirmation<br/>Keep your login details private. You can review usage and update provider settings from your account.</td></tr>
+  </table></td></tr></table></body></html>`;
 }
 
 export function passwordResetEmailHtml(opts: { fullName?: string; resetUrl: string }) {
-  const hi = opts.fullName ? `Hi ${opts.fullName},` : "Hi,";
+  const hi = opts.fullName ? `Hello ${escapeEmailHtml(opts.fullName)},` : "Hello,";
+  const resetUrl = escapeEmailHtml(opts.resetUrl);
   return `<!DOCTYPE html><html><body style="margin:0;background:#070B14;font-family:system-ui,sans-serif;color:#E2E8F0;padding:28px;">
   <div style="max-width:480px;margin:0 auto;background:#0F1629;border-radius:14px;border:1px solid #1E2A45;overflow:hidden;">
   <div style="height:3px;background:linear-gradient(90deg,#8B5CF6,#3B82F6,#22D3EE);"></div>
@@ -122,8 +160,8 @@ export function passwordResetEmailHtml(opts: { fullName?: string; resetUrl: stri
   <div style="text-align:center;font-weight:700;letter-spacing:0.14em;margin-bottom:14px;font-size:13px;">NEXUS</div>
   <p style="margin:0 0 8px;font-size:14px;color:#CBD5E1;">${hi}</p>
   <p style="margin:0 0 18px;font-size:13px;color:#94A3B8;">Reset your password. Link expires in 1 hour.</p>
-  <p style="text-align:center;margin:0 0 12px;"><a href="${opts.resetUrl}" style="display:inline-block;background:linear-gradient(90deg,#8B5CF6,#6366F1);color:#fff;text-decoration:none;padding:11px 20px;border-radius:9px;font-weight:600;font-size:12px;">Reset password</a></p>
-  <p style="margin:0;font-size:11px;color:#64748B;word-break:break-all;">${opts.resetUrl}</p>
+  <p style="text-align:center;margin:0 0 12px;"><a href="${resetUrl}" style="display:inline-block;background:linear-gradient(90deg,#8B5CF6,#6366F1);color:#fff;text-decoration:none;padding:11px 20px;border-radius:9px;font-weight:600;font-size:12px;">Reset password</a></p>
+  <p style="margin:0;font-size:11px;color:#64748B;word-break:break-all;">${resetUrl}</p>
   </div></div></body></html>`;
 }
 

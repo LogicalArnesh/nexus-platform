@@ -1,5 +1,7 @@
 # NEXUS Events and Digital Passes
 
+Only the NEXUS platform owner can create or publish programs, review payments, issue passes, and use the gate scanner. All other signed-in accounts can browse published programs and register. A signed-in member's verified account name/email are used for the registration record and its email confirmations. Guest registrations without a NEXUS account remain supported.
+
 This guide describes the event-registration and QR-pass lifecycle, the database compatibility layer, and the operational checks for event organizers.
 
 ## Organizer workflow
@@ -56,7 +58,7 @@ The organizer inventory deliberately shows public pass IDs and attendee details,
 
 The application uses Turso/libSQL. `CREATE TABLE IF NOT EXISTS` does not add columns to an older table, so the event service runs compatibility checks after the base schema is ensured.
 
-The compatibility layer adds missing event fields (including `description`) and attendee registration fields before event queries use them. It also backfills missing creation/update timestamps on older records. Timestamp columns added to an existing SQLite table are added without an expression default, because SQLite does not permit non-constant defaults in `ALTER TABLE ... ADD COLUMN`; new event and attendee inserts write their timestamps explicitly.
+The compatibility layer adds missing event fields (including `description`), attendee registration fields, payment settings, and pass columns (including `category`, status and scan timestamps) before event queries use them. It also backfills missing creation/update timestamps on older records. New pass inserts explicitly write `created_at` because SQLite cannot add a non-constant expression default to an existing table with `ALTER TABLE ADD COLUMN`. Timestamp columns added to an existing SQLite table are added without an expression default, because SQLite does not permit non-constant defaults in `ALTER TABLE ... ADD COLUMN`; new event and attendee inserts write their timestamps explicitly.
 
 Relevant records live in:
 - `events` — event details, owner, schedule, capacity, visibility, and ticket-price metadata

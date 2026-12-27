@@ -2,6 +2,7 @@ import { getDb, ensureSchema } from "@/lib/db";
 import { sendEmail, quotaExceededEmailHtml } from "@/lib/email";
 import { generateId } from "@/lib/auth/crypto";
 import { buildUsageReportPdf } from "@/lib/reports/usage-pdf";
+import { isPlatformAdmin } from "@/lib/auth/roles";
 
 export type PlanId = "free" | "starter" | "pro" | "business" | "enterprise";
 export type UsageMetric =
@@ -63,7 +64,22 @@ export async function ensureUsageRow(userId: string, plan: PlanId = "free") {
     sql: "SELECT user_id FROM usage_counters WHERE user_id = ?",
     args: [userId],
   });
-  if (existing.rows.length > 0) return;
+  if (existing.rows.length > 0) {
+    await db.execute({
+      sql: "UPDATE usage_counters SET plan = ? WHERE user_id = ?",
+      args: [plan, userId],
+    });
+    await db.execute({
+      sql: `UPDATE usage_counters
+            SET period_start = datetime('now'), ai_tokens = 0, ai_requests = 0,
+                passes = 0, emails = 0, events = 0, storage_mb = 0
+            WHERE user_id = ?
+              AND (period_start IS NULL OR date(period_start, 'start of month') IS NULL
+                   OR date(period_start, 'start of month') < date('now', 'start of month'))`,
+      args: [userId],
+    });
+    return;
+  }
   await db.execute({
     sql: `INSERT INTO usage_counters (user_id, plan, period_start, ai_tokens, ai_requests, passes, emails, events, storage_mb)
           VALUES (?, ?, datetime('now'), 0, 0, 0, 0, 0, 0)`,
@@ -89,13 +105,12 @@ export async function getUsageSnapshot(userId: string, role?: string): Promise<U
   await ensureSchema();
   const db = getDb();
   const userRows = await db.execute({
-    sql: "SELECT plan, role FROM users WHERE id = ?",
+    sql: "SELECT email, plan FROM users WHERE id = ?",
     args: [userId],
   });
-  const plan = (userRows.rows[0]?.plan as PlanId) || "free";
-  const userRole = role || String(userRows.rows[0]?.role || "member");
-  const isAdmin =
-    userRole === "platform_owner" || userRole === "platform_admin" || plan === "enterprise";
+  const account = userRows.rows[0];
+  const isAdmin = isPlatformAdmin({ email: account?.email == null ? null : String(account.email) });
+  const plan: PlanId = isAdmin ? "enterprise" : "free";
 
   await ensureUsageRow(userId, plan);
   const rows = await db.execute({
@@ -207,47 +222,56 @@ export async function consumeUsage(
   amount: number,
   role?: string
 ): Promise<{ ok: true; remaining: number } | { ok: false; error: string }> {
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    return { ok: false, error: "Usage amount must be a positive whole number." };
+  }
   await ensureSchema();
   const db = getDb();
   const userRows = await db.execute({
-    sql: "SELECT plan, role FROM users WHERE id = ?",
+    sql: "SELECT email, plan FROM users WHERE id = ?",
     args: [userId],
   });
-  const plan = (userRows.rows[0]?.plan as PlanId) || "free";
-  const userRole = role || String(userRows.rows[0]?.role || "member");
+  const account = userRows.rows[0];
+  if (!account) return { ok: false, error: "Account not found." };
+  const isAdmin = isPlatformAdmin({ email: String(account.email || "") });
+  const plan: PlanId = isAdmin ? "enterprise" : "free";
 
-  if (
-    userRole === "platform_owner" ||
-    userRole === "platform_admin" ||
-    plan === "enterprise"
-  ) {
-    await ensureUsageRow(userId, plan);
+  await ensureUsageRow(userId, plan);
+  if (isAdmin) {
     await db.execute({
-      sql: `UPDATE usage_counters SET ${metric} = ${metric} + ? WHERE user_id = ?`,
+      sql: `UPDATE usage_counters SET ${metric} = COALESCE(${metric}, 0) + ? WHERE user_id = ?`,
       args: [amount, userId],
     });
     return { ok: true, remaining: Number.MAX_SAFE_INTEGER };
   }
 
-  await ensureUsageRow(userId, plan);
   const limit = PLAN_LIMITS[plan][metric];
-  const rows = await db.execute({
-    sql: `SELECT ${metric} AS used FROM usage_counters WHERE user_id = ?`,
-    args: [userId],
+  // One conditional increment is atomic in SQLite, preventing concurrent requests
+  // from racing past the configured quota.
+  const update = await db.execute({
+    sql: `UPDATE usage_counters
+          SET ${metric} = COALESCE(${metric}, 0) + ?
+          WHERE user_id = ? AND COALESCE(${metric}, 0) + ? <= ?`,
+    args: [amount, userId, amount, limit],
   });
-  const used = Number(rows.rows[0]?.used || 0);
-  if (used + amount > limit) {
+  if (Number(update.rowsAffected || 0) === 0) {
+    const rows = await db.execute({
+      sql: `SELECT COALESCE(${metric}, 0) AS used FROM usage_counters WHERE user_id = ?`,
+      args: [userId],
+    });
+    const used = Number(rows.rows[0]?.used || 0);
     await notifyQuota(userId, metric, used, limit, plan);
     return {
       ok: false,
       error: `Quota exceeded for ${METRIC_LABELS[metric]}. Used ${used}/${limit} on ${PLAN_LIMITS[plan].label} plan.`,
     };
   }
-  await db.execute({
-    sql: `UPDATE usage_counters SET ${metric} = ${metric} + ? WHERE user_id = ?`,
-    args: [amount, userId],
+  const current = await db.execute({
+    sql: `SELECT COALESCE(${metric}, 0) AS used FROM usage_counters WHERE user_id = ?`,
+    args: [userId],
   });
-  return { ok: true, remaining: limit - used - amount };
+  const used = Number(current.rows[0]?.used || 0);
+  return { ok: true, remaining: Math.max(0, limit - used) };
 }
 
 /** On-demand usage report (PDF + professional HTML/text) */

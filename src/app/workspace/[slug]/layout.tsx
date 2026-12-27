@@ -1,6 +1,9 @@
 import { Sidebar } from "@/components/layout/sidebar";
 import { Topbar } from "@/components/layout/topbar";
-export default function WorkspaceLayout({ children }: { children: React.ReactNode }) {
+import { requireAuthenticatedUser } from "@/lib/auth/require-user";
+
+export default async function WorkspaceLayout({ children }: { children: React.ReactNode }) {
+  await requireAuthenticatedUser();
   return (
     <div className="flex min-h-screen bg-[#070b14]">
       <Sidebar />

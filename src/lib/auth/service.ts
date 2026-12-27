@@ -8,7 +8,8 @@ import {
   verifyPassword,
 } from "@/lib/auth/crypto";
 import { sendEmail, otpEmailHtml, passwordResetEmailHtml } from "@/lib/email";
-import { PLAN_LIMITS, ensureUsageRow, type PlanId } from "@/lib/usage";
+import { ensureUsageRow, type PlanId } from "@/lib/usage";
+import { isPlatformAdmin, PLATFORM_ADMIN_EMAIL, PLATFORM_ADMIN_NAME } from "@/lib/auth/roles";
 
 export type PublicUser = {
   id: string;
@@ -17,42 +18,70 @@ export type PublicUser = {
   role: string;
   emailVerified: boolean;
   plan: PlanId;
+  isAdmin: boolean;
 };
 
 function rowToUser(row: Record<string, unknown>): PublicUser {
+  const email = String(row.email || "").trim().toLowerCase();
+  const isAdmin = isPlatformAdmin({ email });
   return {
     id: String(row.id),
-    email: String(row.email),
-    fullName: row.full_name != null ? String(row.full_name) : null,
-    role: String(row.role || "member"),
+    email,
+    fullName: isAdmin ? PLATFORM_ADMIN_NAME : row.full_name != null ? String(row.full_name) : null,
+    role: isAdmin ? "platform_owner" : "member",
     emailVerified: Boolean(row.email_verified),
-    plan: (row.plan as PlanId) || "free",
+    plan: isAdmin ? "enterprise" : "free",
+    isAdmin,
   };
 }
 
-const ADMIN_EMAIL =
-  process.env.ADMIN_EMAIL || process.env.SMTP_USER || "nexusai.production@gmail.com";
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "";
+
+/** Normalize every account on authentication so legacy role/plan values cannot grant privileges. */
+async function syncAccountEntitlements(userId: string, emailValue: string) {
+  const db = getDb();
+  const admin = isPlatformAdmin({ email: emailValue });
+  const plan: PlanId = admin ? "enterprise" : "free";
+  if (admin) {
+    await db.execute({
+      sql: "UPDATE users SET full_name = ?, role = 'platform_owner', plan = 'enterprise', email_verified = 1, updated_at = datetime('now') WHERE id = ?",
+      args: [PLATFORM_ADMIN_NAME, userId],
+    });
+  } else {
+    await db.execute({
+      sql: "UPDATE users SET role = 'member', plan = 'free', updated_at = datetime('now') WHERE id = ?",
+      args: [userId],
+    });
+  }
+  await ensureUsageRow(userId, plan);
+  await db.execute({
+    sql: "UPDATE usage_counters SET plan = ? WHERE user_id = ?",
+    args: [plan, userId],
+  });
+}
 
 export async function bootstrapAdmin() {
   await ensureSchema();
   const db = getDb();
+  const existing = await db.execute({
+    sql: "SELECT id FROM users WHERE email = ? LIMIT 1",
+    args: [PLATFORM_ADMIN_EMAIL],
+  });
+  if (existing.rows[0]) {
+    await syncAccountEntitlements(String(existing.rows[0].id), PLATFORM_ADMIN_EMAIL);
+    return;
+  }
   if (!ADMIN_PASSWORD) return;
 
-  const existing = await db.execute({
-    sql: "SELECT id FROM users WHERE email = ? OR role = 'platform_owner' LIMIT 1",
-    args: [ADMIN_EMAIL.toLowerCase()],
-  });
-  if (existing.rows.length > 0) return;
-
   const id = generateId("usr");
-  const hash = hashPassword(ADMIN_PASSWORD);
+  const passwordHash = hashPassword(ADMIN_PASSWORD);
   await db.execute({
-    sql: `INSERT INTO users (id, email, password_hash, full_name, role, email_verified, plan)
-          VALUES (?, ?, ?, ?, 'platform_owner', 1, 'enterprise')`,
-    args: [id, ADMIN_EMAIL.toLowerCase(), hash, "Platform Admin"],
+    sql: `INSERT INTO users (id, email, password_hash, full_name, role, email_verified, plan, created_at, updated_at)
+          VALUES (?, ?, ?, ?, 'platform_owner', 1, 'enterprise', datetime('now'), datetime('now'))`,
+    args: [id, PLATFORM_ADMIN_EMAIL, passwordHash, PLATFORM_ADMIN_NAME],
   });
   await ensureUsageRow(id, "enterprise");
+  await db.execute({ sql: "UPDATE usage_counters SET plan = 'enterprise' WHERE user_id = ?", args: [id] });
 }
 
 export async function registerUser(input: {
@@ -72,14 +101,19 @@ export async function registerUser(input: {
     return { ok: false, error: "An account with this email already exists." };
   }
 
+  const admin = isPlatformAdmin({ email });
   const id = generateId("usr");
   const passwordHash = hashPassword(input.password);
+  const fullName = admin ? PLATFORM_ADMIN_NAME : input.fullName.trim();
+  const plan: PlanId = admin ? "enterprise" : "free";
+  const role = admin ? "platform_owner" : "member";
   await db.execute({
-    sql: `INSERT INTO users (id, email, password_hash, full_name, role, email_verified, plan)
-          VALUES (?, ?, ?, ?, 'member', 0, 'free')`,
-    args: [id, email, passwordHash, input.fullName.trim()],
+    sql: `INSERT INTO users (id, email, password_hash, full_name, role, email_verified, plan, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, 0, ?, datetime('now'), datetime('now'))`,
+    args: [id, email, passwordHash, fullName, role, plan],
   });
-  await ensureUsageRow(id, "free");
+  await ensureUsageRow(id, plan);
+  await db.execute({ sql: "UPDATE usage_counters SET plan = ? WHERE user_id = ?", args: [plan, id] });
 
   const code = generateOtpCode();
   const otpId = generateId("otp");
@@ -95,7 +129,7 @@ export async function registerUser(input: {
     subject: `${code} is your NEXUS verification code`,
     html: otpEmailHtml({
       code,
-      fullName: input.fullName.trim(),
+      fullName,
       purpose: "verify your email",
     }),
     text: `Your NEXUS verification code is ${code}. It expires in 10 minutes.`,
@@ -200,36 +234,34 @@ export async function loginWithPassword(
   const db = getDb();
   let email = emailOrAdmin.trim().toLowerCase();
 
-  if (email === "admin") {
-    email = ADMIN_EMAIL.toLowerCase();
-  }
+  if (email === "admin") email = PLATFORM_ADMIN_EMAIL;
 
-  const rows = await db.execute({
+  let rows = await db.execute({
     sql: "SELECT * FROM users WHERE email = ?",
     args: [email],
   });
-  const row = rows.rows[0] as Record<string, unknown> | undefined;
+  let row = rows.rows[0] as Record<string, unknown> | undefined;
   if (!row || !row.password_hash) {
     return { ok: false, error: "Invalid email or password." };
   }
+  await syncAccountEntitlements(String(row.id), String(row.email));
+  rows = await db.execute({
+    sql: "SELECT * FROM users WHERE id = ?",
+    args: [String(row.id)],
+  });
+  row = rows.rows[0] as Record<string, unknown> | undefined;
+  if (!row) return { ok: false, error: "Invalid email or password." };
 
   if (!verifyPassword(password, String(row.password_hash))) {
-    if (
-      String(row.role) === "platform_owner" &&
-      ADMIN_PASSWORD &&
-      password === ADMIN_PASSWORD
-    ) {
-      // ok
+    if (isPlatformAdmin({ email: String(row.email) }) && ADMIN_PASSWORD && password === ADMIN_PASSWORD) {
+      // Optional deployment bootstrap password for the one canonical admin account.
     } else {
       return { ok: false, error: "Invalid email or password." };
     }
   }
 
-  if (!row.email_verified && String(row.role) !== "platform_owner") {
-    return {
-      ok: false,
-      error: "Email not verified. Check your inbox for the code.",
-    };
+  if (!row.email_verified) {
+    return { ok: false, error: "Email not verified. Check your inbox for the code." };
   }
 
   const user = rowToUser(row);
@@ -250,7 +282,14 @@ export async function getUserFromSessionToken(
             WHERE s.token_hash = ? AND s.expires_at > datetime('now')`,
       args: [hashToken(token)],
     });
-    const row = rows.rows[0] as Record<string, unknown> | undefined;
+    let row = rows.rows[0] as Record<string, unknown> | undefined;
+    if (!row) return null;
+    await syncAccountEntitlements(String(row.id), String(row.email));
+    const refreshed = await db.execute({
+      sql: "SELECT * FROM users WHERE id = ?",
+      args: [String(row.id)],
+    });
+    row = refreshed.rows[0] as Record<string, unknown> | undefined;
     if (!row) return null;
     return rowToUser(row);
   } catch {

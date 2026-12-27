@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { verifyPassToken } from "@/lib/events/service";
 import { getUserFromSessionToken } from "@/lib/auth/service";
+import { isPlatformAdmin } from "@/lib/auth/roles";
 
 const schema = z.object({
   token: z.string().min(8),
@@ -12,7 +13,8 @@ const schema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const user = await getUserFromSessionToken(req.cookies.get("nexus_session")?.value);
-    if (!user) return NextResponse.json({ ok: false, reason: "Sign in with an authorized staff account to scan passes." }, { status: 401 });
+    if (!user) return NextResponse.json({ ok: false, reason: "Sign in with an authorized account to scan passes." }, { status: 401 });
+    if (!isPlatformAdmin(user)) return NextResponse.json({ ok: false, reason: "Gate scanning is restricted to platform administration." }, { status: 403 });
 
     const body = schema.safeParse(await req.json());
     if (!body.success) {
