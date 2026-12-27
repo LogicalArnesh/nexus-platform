@@ -43,6 +43,7 @@ export default function PublicEventPage() {
     organization: "",
     designation: "",
     city: "",
+    notes: "",
   });
 
   useEffect(() => {
@@ -196,6 +197,10 @@ export default function PublicEventPage() {
                   <label className="block text-sm mb-1.5">City (optional)</label>
                   <input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} autoComplete="address-level2" className="w-full rounded-xl border border-slate-700 bg-[#070b14] px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500" />
                 </div>
+              </div>
+              <div>
+                <label className="block text-sm mb-1.5">Additional details for the organizer (optional)</label>
+                <textarea rows={3} maxLength={500} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Accessibility request or other event-related note…" className="w-full resize-y rounded-xl border border-slate-700 bg-[#070b14] px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500" />
               </div>
               {error ? <p className="text-sm text-red-400 bg-red-500/10 rounded-lg px-3 py-2">{error}</p> : null}
               <Button type="submit" className="w-full" disabled={submitting}>
