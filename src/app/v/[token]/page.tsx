@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import QRCode from "qrcode";
-import { Calendar, MapPin, ShieldCheck, Ticket, Loader2, XCircle } from "lucide-react";
+import { Calendar, MapPin, ShieldCheck, Ticket, Loader2, XCircle, Download, Mail, Phone, Building2 } from "lucide-react";
 
 type PassDetails = {
   public_id: string;
@@ -11,9 +11,20 @@ type PassDetails = {
   status: string;
   scanned_at: string | null;
   full_name: string;
+  email: string | null;
+  phone: string | null;
+  organization: string | null;
+  designation: string | null;
+  city: string | null;
+  event_id: string;
   event_name: string;
+  event_description: string | null;
   venue: string | null;
+  mode: string | null;
+  meeting_url: string | null;
   starts_at: string | null;
+  ends_at: string | null;
+  pass_created_at: string;
 };
 
 export default function DigitalPassPage() {
@@ -80,11 +91,28 @@ export default function DigitalPassPage() {
               <div className="mt-5 grid gap-3 rounded-xl border border-slate-700 bg-black/20 p-4 text-sm">
                 <div className="flex items-center gap-2 text-slate-300"><Ticket className="h-4 w-4 text-cyan-300" /> {pass.category || "General"} · {pass.public_id}</div>
                 {pass.venue && <div className="flex items-center gap-2 text-slate-300"><MapPin className="h-4 w-4 text-cyan-300" /> {pass.venue}</div>}
-                {pass.starts_at && <div className="flex items-center gap-2 text-slate-300"><Calendar className="h-4 w-4 text-cyan-300" /> {pass.starts_at}</div>}
+                {pass.starts_at && <div className="flex items-center gap-2 text-slate-300"><Calendar className="h-4 w-4 text-cyan-300" /> Starts: {new Date(pass.starts_at).toLocaleString()}</div>}
+                {pass.ends_at && <div className="flex items-center gap-2 text-slate-300"><Calendar className="h-4 w-4 text-cyan-300" /> Ends: {new Date(pass.ends_at).toLocaleString()}</div>}
+                {pass.mode && <p className="text-xs capitalize text-slate-400">Event type: {pass.mode}</p>}
+                {pass.email && <div className="flex items-center gap-2 break-all text-slate-300"><Mail className="h-4 w-4 shrink-0 text-cyan-300" /> {pass.email}</div>}
+                {pass.phone && <div className="flex items-center gap-2 text-slate-300"><Phone className="h-4 w-4 text-cyan-300" /> {pass.phone}</div>}
+                {(pass.organization || pass.designation || pass.city) && (
+                  <div className="flex items-start gap-2 text-slate-300">
+                    <Building2 className="mt-0.5 h-4 w-4 shrink-0 text-cyan-300" />
+                    <span>{[pass.designation, pass.organization, pass.city].filter(Boolean).join(" · ")}</span>
+                  </div>
+                )}
+                {pass.event_description && <p className="border-t border-slate-700 pt-3 text-xs leading-5 text-slate-400">{pass.event_description}</p>}
+                {pass.meeting_url && <a href={pass.meeting_url} target="_blank" rel="noreferrer" className="text-sm text-cyan-300 underline">Open online event link</a>}
                 {pass.scanned_at && <p className="text-xs text-slate-500">Last scan: {pass.scanned_at}</p>}
               </div>
               <p className="mt-4 text-center text-xs leading-5 text-slate-500">Keep this link private. The QR code contains your secure pass credential and should only be shown to event staff.</p>
-              <button type="button" onClick={() => window.print()} className="mt-5 w-full rounded-xl border border-slate-600 px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-slate-800 print:hidden">Print pass</button>
+              <div className="mt-5 grid gap-2 sm:grid-cols-2 print:hidden">
+                <a href={`/api/passes/${encodeURIComponent(token)}/download`} download className="inline-flex items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-violet-500">
+                  <Download className="h-4 w-4" /> Download PDF
+                </a>
+                <button type="button" onClick={() => window.print()} className="rounded-xl border border-slate-600 px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-slate-800">Print pass</button>
+              </div>
             </div>
           </section>
         )}
