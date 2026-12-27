@@ -335,6 +335,13 @@ export async function registerForEvent(input: {
         venue: event.venue || undefined,
       }),
     });
+  } catch (error) {
+    console.error("[event confirmation email]", error);
+  }
+
+  // A failure in the confirmation message must not prevent delivery of the
+  // actual pass and PDF attachment.
+  try {
     await sendEmail({
       to: email,
       subject: `Your pass · ${event.name}`,
@@ -363,8 +370,8 @@ export async function registerForEvent(input: {
         contentType: "application/pdf",
       }],
     });
-  } catch (e) {
-    console.error("[register emails]", e);
+  } catch (error) {
+    console.error("[event pass email]", error);
   }
 
   return {
