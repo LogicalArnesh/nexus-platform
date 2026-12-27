@@ -268,6 +268,9 @@ export async function registerForEvent(input: {
   const event = await getEvent(input.eventId);
   if (!event) return { ok: false as const, error: "Event not found" };
   if (event.status !== "published") return { ok: false as const, error: "Registration is closed for this event" };
+  if (event.is_paid) {
+    return { ok: false as const, error: "Paid registration is not enabled until the event organizer connects a payment provider." };
+  }
   const cap = event.capacity || 0;
   if (cap > 0) {
     const n = await countAttendees(input.eventId);
