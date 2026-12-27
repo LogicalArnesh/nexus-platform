@@ -10,6 +10,8 @@ type PassDetails = {
   category: string;
   status: string;
   scanned_at: string | null;
+  entry_at: string | null;
+  exit_at: string | null;
   full_name: string;
   email: string | null;
   phone: string | null;
@@ -104,7 +106,9 @@ export default function DigitalPassPage() {
                 )}
                 {pass.event_description && <p className="border-t border-slate-700 pt-3 text-xs leading-5 text-slate-400">{pass.event_description}</p>}
                 {pass.meeting_url && <a href={pass.meeting_url} target="_blank" rel="noreferrer" className="text-sm text-cyan-300 underline">Open online event link</a>}
-                {pass.scanned_at && <p className="text-xs text-slate-500">Last scan: {pass.scanned_at}</p>}
+                {pass.entry_at && <p className="text-xs text-emerald-300">Entry recorded: {new Date(pass.entry_at).toLocaleString()}</p>}
+                {pass.exit_at && <p className="text-xs text-slate-400">Exit recorded: {new Date(pass.exit_at).toLocaleString()}</p>}
+                {pass.scanned_at && <p className="text-xs text-slate-500">Last scan: {new Date(pass.scanned_at).toLocaleString()}</p>}
               </div>
               <p className="mt-4 text-center text-xs leading-5 text-slate-500">Keep this link private. The QR code contains your secure pass credential and should only be shown to event staff.</p>
               <div className="mt-5 grid gap-2 sm:grid-cols-2 print:hidden">
