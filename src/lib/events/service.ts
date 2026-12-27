@@ -955,7 +955,7 @@ export async function sendEventAnnouncement(input: {
   if (!event) return { ok: false as const, error: "Event not found." };
 
   const recipientsResult = await db.execute({
-    sql: `SELECT DISTINCT a.id, a.full_name, a.email
+    sql: `SELECT DISTINCT a.id, a.full_name, a.email, a.created_at
           FROM attendees a
           WHERE a.event_id = ?
             AND a.email IS NOT NULL
@@ -989,8 +989,8 @@ export async function sendEventAnnouncement(input: {
     return { ok: false as const, error: "An event-wide message was sent recently. Please wait five minutes before sending another announcement." };
   }
 
-  const safeSubject = input.subject.replace(/[\\r\\n]+/g, " ").trim().slice(0, 160);
-  const safeEventName = event.name.replace(/[\\r\\n]+/g, " ").trim().slice(0, 160);
+  const safeSubject = input.subject.replace(/[\r\n]+/g, " ").trim().slice(0, 160);
+  const safeEventName = event.name.replace(/[\r\n]+/g, " ").trim().slice(0, 160);
   const subject = `${safeSubject} · ${safeEventName}`;
   let sent = 0;
   let failed = 0;

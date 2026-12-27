@@ -33,13 +33,6 @@ A modular platform combining AI workspaces, developer tools, private file transf
 | **Event Operations** | Event publishing, registration, UPI reconciliation, live QR passes, entry/exit scanning, attendance history and attendee announcements |
 | **Platform security** | Server-enforced roles, hashed pass credentials, short-lived signed gate QR, atomic admission state and private per-recipient email delivery |
 
-Public file sharing is available from the main landing page. Recipients do not need a NEXUS account.
-
-[![Next.js 15](https://img.shields.io/badge/Next.js-15-black)](https://nextjs.org/)
-[![React 19](https://img.shields.io/badge/React-19-149eca)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5-blue)](https://www.typescriptlang.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-violet.svg)](LICENSE)
-
 ---
 
 ## Accounts, roles and member access
@@ -85,6 +78,7 @@ NEXUS includes an end-to-end event workflow rather than a standalone QR generato
 - The pass page creates a signed, short-lived QR payload with an HMAC. A saved QR screenshot expires after its accepted time window.
 - Gate actions require an authenticated platform-admin session and a matching event ID.
 - Admission and exit are conditional database updates. A pass can be checked in once, checked out once, and is then marked used. Concurrent duplicate scans do not create a second admission.
+- Each signed QR is bound to the next allowed action: an entry QR cannot be replayed as an exit QR, and the page switches to exit mode only after check-in.
 - Every successful entry/exit creates an attendance log with the operator and email-delivery outcome.
 - The static QR printed on the PDF opens the private live-pass page; gate staff scan the changing QR displayed on that page.
 

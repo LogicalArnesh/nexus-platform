@@ -121,13 +121,13 @@ If event creation reports a missing-column SQLite error, check the Vercel runtim
 3. Choose **Check in** or **Check out** before presenting the attendee's live QR.
 4. The attendee opens the private digital pass page. The printed PDF QR opens this page; the camera scans the refreshing QR shown on the screen.
 5. A successful entry records the gate operator and timestamp, then emails the attendee. A successful exit records the exit and marks the pass used, then emails the attendee.
-6. A pass can be admitted once and checked out once. Duplicate or concurrent scans are rejected. A used pass cannot be reactivated by scanning it again.
+6. A pass can be admitted once and checked out once. Duplicate or concurrent scans are rejected. The QR signature is bound to the next valid action, so a check-in QR cannot be reused as a check-out QR. A used pass cannot be reactivated by scanning it again.
 
 The digital pass refreshes its signed QR every 20 seconds. The server accepts a short validity window (up to 45 seconds to tolerate timing jitter). If the QR has expired, wait for the page to refresh and scan again. The manual field accepts the live signed payload, not an old static QR or raw pass token.
 
 ### Attendance visibility
 
-The event detail page displays counts for registrations, passes, people currently inside, total check-ins and total check-outs. The Gate activity feed shows the latest 30 records with attendee, pass reference, operator, timestamp and the attendee-email delivery result. Pass inventory also shows each pass's entry/exit timestamps and whether it remains active, has been used or has been revoked.
+The event detail page displays counts for registrations, passes, people currently inside, total check-ins and total check-outs. The Gate activity feed shows the latest 30 records with attendee, pass reference, operator, timestamp and the attendee-email delivery result. Use Export CSV to download attendee, pass, payment, entry/exit and gate-operator details. Pass inventory also shows each pass's entry/exit timestamps and whether it remains active, has been used or has been revoked.
 
 ### Event-wide updates
 

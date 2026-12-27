@@ -64,7 +64,12 @@ export default function DigitalPassPage() {
     async function refreshLiveQr() {
       if (!token) return;
       try {
-        const response = await fetch(`/api/passes/qr?token=${encodeURIComponent(token)}`, { cache: "no-store" });
+        const [passResponse, response] = await Promise.all([
+          fetch(`/api/passes/lookup?token=${encodeURIComponent(token)}`, { cache: "no-store" }),
+          fetch(`/api/passes/qr?token=${encodeURIComponent(token)}`, { cache: "no-store" }),
+        ]);
+        const currentPass = await passResponse.json();
+        if (passResponse.ok && active) setPass(currentPass.pass as PassDetails);
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "The live QR is unavailable.");
         const image = await QRCode.toDataURL(data.payload, { errorCorrectionLevel: "H", width: 320, margin: 2 });

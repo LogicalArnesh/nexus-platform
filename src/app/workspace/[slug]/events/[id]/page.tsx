@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { ArrowLeft, Loader2, Users, Ticket, Globe, ScanLine, PauseCircle, ClipboardList, Clock, ShieldCheck, Send, Activity, Mail } from "lucide-react";
+import { ArrowLeft, Loader2, Users, Ticket, Globe, ScanLine, PauseCircle, ClipboardList, Clock, ShieldCheck, Send, Activity, Mail, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 export default function EventManagePage() {
@@ -142,7 +142,7 @@ export default function EventManagePage() {
         </form>
       </section>
       <section className="rounded-2xl border border-slate-800 bg-slate-900/40 p-4 sm:p-5">
-        <div className="flex items-center justify-between gap-3"><div><h2 className="font-semibold">Gate activity</h2><p className="mt-1 text-xs text-slate-400">Latest entry and exit operations, operator attribution and email outcome.</p></div><Activity className="h-5 w-5 shrink-0 text-cyan-300" /></div>
+        <div className="flex items-center justify-between gap-3"><div><h2 className="font-semibold">Gate activity</h2><p className="mt-1 text-xs text-slate-400">Latest entry and exit operations, operator attribution and email outcome.</p></div><a href={`/api/events/${id}/attendance.csv`} className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-cyan-400/25 px-3 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-400/10"><Download className="h-4 w-4"/> Export CSV</a></div>
         {(data.attendanceLogs || []).length === 0 ? <p className="mt-4 text-sm text-slate-500">No gate activity has been recorded yet.</p> : <div className="mt-3 space-y-2">
           {data.attendanceLogs.slice(0, 30).map((log) => <div key={String(log.id)} className="grid gap-1 rounded-xl border border-slate-800 bg-black/10 px-3 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
             <div className="min-w-0"><p className="truncate text-sm font-medium">{String(log.attendee_name || "Attendee")} <span className={String(log.action) === "entry" ? "text-emerald-300" : "text-cyan-300"}>· {String(log.action) === "entry" ? "Checked in" : "Checked out"}</span></p><p className="mt-1 break-all text-[11px] text-slate-500">{String(log.operator_name || "Admin")} · {String(log.pass_public_id || "")}</p></div>
