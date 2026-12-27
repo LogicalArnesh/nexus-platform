@@ -1,10 +1,39 @@
-# NEXUS Platform
+<div align="center">
 
-**One platform. Thirteen focused workspaces. One AI Control Room. Private file sharing built in.**
+# ◈ NEXUS PLATFORM
 
-NEXUS is a modular AI and operations platform built with Next.js. It brings together AI-assisted tools, provider observability, document workspaces, team collaboration, timeline planning, event/QR foundations and a public file-transfer service.
+### THE INTELLIGENT WORK & EVENT OPERATING SYSTEM
 
-> Public file sharing is available from the main landing page. Recipients do not need a NEXUS account.
+**Build. Coordinate. Measure. Secure. Deliver.**
+
+A modular platform combining AI workspaces, developer tools, private file transfer and professional event operations — engineered around a single account and control plane.
+
+[![Production](https://img.shields.io/badge/Production-Vercel-000000?logo=vercel)](https://nexusai-three-mauve.vercel.app)
+[![Next.js 15](https://img.shields.io/badge/Next.js-15-000000?logo=next.js)](https://nextjs.org/)
+[![React 19](https://img.shields.io/badge/React-19-149eca?logo=react)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript)](https://www.typescriptlang.org/)
+[![Turso](https://img.shields.io/badge/Database-Turso-4ff8d2)](https://turso.tech/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-violet.svg)](LICENSE)
+
+[**Open NEXUS**](https://nexusai-three-mauve.vercel.app) · [**Event Operations Guide**](docs/events-and-passes.md) · [**Account & Access Guide**](docs/access-and-accounts.md)
+
+</div>
+
+---
+
+> **Platform principle:** a polished interface is only the beginning. NEXUS combines role-gated server APIs, parameterized database access, auditable operations and responsive browser workflows. Integrations that depend on external credentials are documented with their exact boundaries.
+
+## At a glance
+
+| Experience | Capability |
+|---|---|
+| **AI Control Room** | Provider health, model routing, request telemetry, token usage, latency and traces |
+| **13 mini-app workspaces** | Focused tools for engineering, research, design, collaboration, analytics and personal workflows |
+| **NEXUS Dropbox** | Private file transfer with sharing links, QR, access codes, expiry and sender controls |
+| **Event Operations** | Event publishing, registration, UPI reconciliation, live QR passes, entry/exit scanning, attendance history and attendee announcements |
+| **Platform security** | Server-enforced roles, hashed pass credentials, short-lived signed gate QR, atomic admission state and private per-recipient email delivery |
+
+Public file sharing is available from the main landing page. Recipients do not need a NEXUS account.
 
 [![Next.js 15](https://img.shields.io/badge/Next.js-15-black)](https://nextjs.org/)
 [![React 19](https://img.shields.io/badge/React-19-149eca)](https://react.dev/)
@@ -26,9 +55,46 @@ NEXUS has one platform-owner identity configured by `ADMIN_EMAIL` (production: `
 | **API Key Vault** | Provider credential validation, encrypted-at-rest storage and last-used information |
 | **13 mini-app workspaces** | Focused tools for operations, research, design, workflows, documents, analytics and development |
 | **NEXUS Dropbox** | Public no-login file transfers with private storage, QR links, access codes and sender controls |
-| **Events, UPI payments & digital passes** | Platform-owner event management, member registration, free/paid event setup, amount-bound UPI QR, UTR reconciliation, payment/pass emails, PDF tickets and entry/exit scanning ([operations guide](docs/events-and-passes.md)) |
+| **Event Operations Suite** | Responsive event setup, free/paid registration, UPI reconciliation, signed live QR passes, camera-based entry/exit, atomic anti-replay admission, attendee notices, admin attendance timeline and individual broadcast email ([operations guide](docs/events-and-passes.md)) |
 | **Account roles & quotas** | Account-bound emails, verified identity, platform-owner-only administration, member AI token/request limits and personal mini-app data ([account guide](docs/access-and-accounts.md)) |
 | **Existing platform foundation** | Authentication, organizations, usage and workspace persistence |
+
+
+## Event Operations Suite
+
+NEXUS includes an end-to-end event workflow rather than a standalone QR generator.
+
+### Organizer control plane
+
+- Create and publish free or paid events with venue, online/hybrid mode, schedule, capacity and ticket categories.
+- Review registrations, attendee contact details, pass state and payment reconciliation.
+- Monitor attendance totals, who is currently inside, entry/exit counts and a timestamped gate-activity timeline.
+- Send one event update to all eligible pass holders. The system sends a separate email to every attendee, so recipient addresses are not exposed to each other.
+- Find attendees and passes from the inventory; view check-in and check-out timestamps.
+
+### Attendee experience
+
+- Receive a registration confirmation and a designed PDF pass by email when the configured mail provider accepts delivery.
+- Open the private digital pass from the PDF or email.
+- Show the live QR on a phone at the gate. The QR is signed and refreshes on a short time window.
+- Receive an individual email after a recorded entry and after a recorded exit.
+
+### Gate security model
+
+- The database stores a hash of the high-entropy private pass token; it does not store the raw token.
+- The pass page creates a signed, short-lived QR payload with an HMAC. A saved QR screenshot expires after its accepted time window.
+- Gate actions require an authenticated platform-admin session and a matching event ID.
+- Admission and exit are conditional database updates. A pass can be checked in once, checked out once, and is then marked used. Concurrent duplicate scans do not create a second admission.
+- Every successful entry/exit creates an attendance log with the operator and email-delivery outcome.
+- The static QR printed on the PDF opens the private live-pass page; gate staff scan the changing QR displayed on that page.
+
+**Important security boundary:** a private pass URL is still a bearer credential. Someone who receives the URL can open the live pass page, and a determined person can share that link before it is used. The short-lived QR and one-time admission reduce screenshot replay and duplicate entry, but cannot guarantee that nobody forwards a private link, records a screen or uses another device. For higher-assurance events, staff should match the attendee's identity to the registration record (and use the organizer's chosen ID-check process). No browser-only system can promise zero copying.
+
+### Phone and browser support
+
+The event registration, attendee, pass inventory, digital pass and gate scanner layouts adapt to narrow phone screens. Camera scanning runs in a modern browser on HTTPS after the user grants camera permission. Manual live-code entry remains available if a camera is unavailable. Camera permission, network connectivity, email provider acceptance and real-device testing remain operational requirements.
+
+See [NEXUS Events and Digital Passes](docs/events-and-passes.md) for the full runbook and limitations.
 
 ## The 13 mini-app workspaces
 
