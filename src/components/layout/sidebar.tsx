@@ -5,13 +5,15 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   LayoutDashboard, Calendar, QrCode, Bot, Mail, ScanLine, Globe, Key,
-  BarChart3, Sparkles, Users, HelpCircle, Activity, Grid3X3, Workflow, Dumbbell,
+  BarChart3, Sparkles, Users, HelpCircle, Activity, Grid3X3, Workflow, Dumbbell, Mic,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const memberLinks = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
   { href: "/workspace/member/ai", label: "AI Workspace", icon: Bot },
+  { href: "/tinyasr/index.html", label: "NEXUS Voice", icon: Mic },
+  { href: "/tinyasr/index.html", label: "NEXUS Voice", icon: Mic },
   { href: "/dashboard/apps", label: "Mini-apps", icon: Grid3X3 },
   { href: "/chamber", label: "Oracle Chamber", icon: Sparkles },
   { href: "/chamber/tarot", label: "Tarot reading", icon: Sparkles },
