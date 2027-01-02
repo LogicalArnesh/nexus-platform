@@ -28,6 +28,7 @@ A modular platform combining AI workspaces, developer tools, private file transf
 | Experience | Capability |
 |---|---|
 | **AI Control Room** | Provider health, model routing, request telemetry, token usage, latency and traces |
+| **NEXUS Voice · TinyASR** | Private, on-device multilingual dictation and audio-file transcription with browser WebAssembly; insert transcripts directly into AI chat ([voice guide](docs/tinyasr.md)) |
 | **13 mini-app workspaces** | Focused tools for engineering, research, design, collaboration, analytics and personal workflows |
 | **NEXUS Dropbox** | Private file transfer with sharing links, QR, access codes, expiry and sender controls |
 | **Event Operations** | Event publishing, registration, UPI reconciliation, live QR passes, entry/exit scanning, attendance history and attendee announcements |

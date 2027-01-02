@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
-import { Bot, Send, Sparkles, Shield, Loader2, Key } from "lucide-react";
+import { Bot, Send, Sparkles, Shield, Loader2, Key, Mic } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -46,6 +46,23 @@ export default function AIWorkspacePage() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
+
+  useEffect(() => {
+    function receiveTinyAsr(event: MessageEvent) {
+      if (event.origin !== window.location.origin) return;
+      if (!event.data || event.data.type !== "nexus-tinyasr-transcript" || typeof event.data.text !== "string") return;
+      const transcript = event.data.text.trim();
+      if (!transcript) return;
+      setInput((current) => current ? `${current} ${transcript}` : transcript);
+    }
+    window.addEventListener("message", receiveTinyAsr);
+    return () => window.removeEventListener("message", receiveTinyAsr);
+  }, []);
+
+  function openVoiceInput() {
+    const popup = window.open("/tinyasr/index.html", "nexus-tinyasr-voice", "popup,width=980,height=820");
+    if (popup) popup.focus();
+  }
 
   async function send(text?: string) {
     const content = (text ?? input).trim();
@@ -201,11 +218,15 @@ export default function AIWorkspacePage() {
             send();
           }}
         >
+          <Button type="button" variant="outline" onClick={openVoiceInput} disabled={loading} aria-label="Open offline TinyASR voice typing">
+            <Mic className="h-4 w-4" />
+            <span className="hidden sm:inline">Voice</span>
+          </Button>
           <input
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Ask about events, passes, invites…"
-            className="flex-1 rounded-xl border border-nexus-border bg-nexus-bg px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-nexus-primary"
+            className="min-w-0 flex-1 rounded-xl border border-nexus-border bg-nexus-bg px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-nexus-primary"
             disabled={loading}
           />
           <Button type="submit" disabled={loading || !input.trim()}>
